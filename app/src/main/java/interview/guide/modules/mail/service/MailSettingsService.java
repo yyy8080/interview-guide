@@ -11,9 +11,11 @@ import interview.guide.modules.mail.model.MailSettingsEntity;
 import interview.guide.modules.mail.model.MailSettingsRequest;
 import interview.guide.modules.mail.repository.MailSettingsRepository;
 import java.nio.charset.StandardCharsets;
+import java.util.Objects;
 import java.util.Properties;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,10 +33,16 @@ public class MailSettingsService {
   private final MailSettingsRepository repository;
   private final ApiKeyEncryptionService encryptionService;
   private final RecruitmentProperties recruitmentProperties;
+  private final ApplicationEventPublisher events;
+
+  public record WeComAccountChangedEvent() {}
 
   @Transactional(readOnly = true)
   public MailSettingsDTO get() {
-    MailSettingsEntity entity = current();
+    return toDTO(current());
+  }
+
+  private MailSettingsDTO toDTO(MailSettingsEntity entity) {
     return new MailSettingsDTO(
         entity.isEnabled(),
         entity.getChannel() != null ? entity.getChannel() : MailChannel.SMTP,
@@ -59,6 +67,11 @@ public class MailSettingsService {
     MailSettingsEntity entity = repository.findById(MailSettingsEntity.SINGLETON_ID)
         .orElseGet(MailSettingsEntity::new);
     MailChannel channel = request.channel() != null ? request.channel() : MailChannel.SMTP;
+    boolean accountChanged = entity.getChannel() != channel
+        || !Objects.equals(entity.getWecomCorpId(), trimToNull(request.wecomCorpId()))
+        || !Objects.equals(WeComMailClient.resolveBaseUrl(entity.getWecomApiBaseUrl()),
+            WeComMailClient.resolveBaseUrl(request.wecomApiBaseUrl()))
+        || !isBlank(request.wecomSecret());
     MailSecurity security = request.security() != null
         ? request.security()
         : (entity.getSecurity() != null ? entity.getSecurity() : MailSecurity.SSL);
@@ -95,14 +108,17 @@ public class MailSettingsService {
       validateForSending(entity);
     }
     entity.setUpdatedBy(operatorId);
-    repository.save(entity);
+    var saved = repository.save(entity);
+    if (accountChanged) {
+      events.publishEvent(new WeComAccountChangedEvent());
+    }
     log.info("邮件发送配置已更新: enabled={}, channel={}, host={}, wecomCorpId={}, operatorId={}",
         entity.isEnabled(), entity.getChannel(), entity.getHost(), entity.getWecomCorpId(), operatorId);
-    return get();
+    return toDTO(saved);
   }
 
   /**
-   * 读取当前生效配置（含解密后的密钥），仅供发信与连通性校验使用
+   * 读取当前生效配置（含解密后的密钥），仅供收发信与连通性校验使用
    */
   @Transactional(readOnly = true)
   public ResolvedMailConfig resolve() {

@@ -11,8 +11,11 @@ import jakarta.mail.Store;
 import jakarta.mail.UIDFolder;
 import jakarta.mail.internet.AddressException;
 import jakarta.mail.internet.InternetAddress;
+import jakarta.mail.internet.InternetHeaders;
 import jakarta.mail.internet.MimeUtility;
+import java.io.ByteArrayInputStream;
 import java.io.UnsupportedEncodingException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -45,6 +48,7 @@ public class RecruitmentInboxClient {
 
   public record Batch(long uidValidity, long lastUid, List<Reply> replies) {}
 
+  /** 仅 IMAP 邮件有正数 UID。企微由独立的 mail_id 摘要去重。 */
   public record Reply(long uid, String sender, String subject) {}
 
   public static boolean supportsHost(String host) {
@@ -130,7 +134,7 @@ public class RecruitmentInboxClient {
     inbox.fetch(batch.values().toArray(Message[]::new), headers);
     List<Reply> replies = new ArrayList<>();
     for (var entry : batch.entrySet()) {
-      Reply reply = parseReply(entry.getKey(), entry.getValue());
+      Reply reply = parseReply(entry.getKey(), entry.getValue()::getHeader);
       if (reply != null) {
         replies.add(reply);
       }
@@ -138,7 +142,26 @@ public class RecruitmentInboxClient {
     return new Batch(validity, hasMore ? batch.lastKey() : latest, List.copyOf(replies));
   }
 
-  private Reply parseReply(long uid, Message message) throws MessagingException {
+  /** 企业微信只传入已截取的 EML 头，复用 IMAP 的地址、主题及自动回复过滤逻辑。 */
+  static Reply parseWeComHeaders(String headers) {
+    if (headers == null || headers.isBlank()) {
+      return null;
+    }
+    try {
+      var fields = new InternetHeaders(new ByteArrayInputStream(headers.getBytes(StandardCharsets.UTF_8)), true);
+      return parseReply(0, fields::getHeader);
+    } catch (MessagingException | IllegalArgumentException e) {
+      // 单封格式损坏不阻塞整个窗口，不能输出原始邮件信息。
+      return null;
+    }
+  }
+
+  @FunctionalInterface
+  private interface Headers {
+    String[] getHeader(String name) throws MessagingException;
+  }
+
+  private static Reply parseReply(long uid, Headers message) throws MessagingException {
     String auto = header(message, "Auto-Submitted");
     if ((!auto.isEmpty() && !auto.equalsIgnoreCase("no"))
         || !header(message, "X-Autoreply").isEmpty() || !header(message, "X-Autorespond").isEmpty()
@@ -179,7 +202,7 @@ public class RecruitmentInboxClient {
     }
   }
 
-  private static String singleHeader(Message message, String name) throws MessagingException {
+  private static String singleHeader(Headers message, String name) throws MessagingException {
     String[] values = message.getHeader(name);
     if (values == null || values.length != 1 || values[0] == null
         || values[0].length() > MAX_RAW_HEADER_LENGTH || values[0].indexOf('\0') >= 0) {
@@ -194,7 +217,7 @@ public class RecruitmentInboxClient {
         && value.codePoints().noneMatch(c -> Character.isISOControl(c) || Character.getType(c) == Character.SURROGATE);
   }
 
-  private static String header(Message message, String name) throws MessagingException {
+  private static String header(Headers message, String name) throws MessagingException {
     String[] values = message.getHeader(name);
     return values == null || values.length == 0 || values[0] == null ? "" : values[0].strip();
   }

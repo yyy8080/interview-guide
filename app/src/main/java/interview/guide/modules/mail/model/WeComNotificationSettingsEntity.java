@@ -2,6 +2,8 @@ package interview.guide.modules.mail.model;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.LocalDateTime;
@@ -33,6 +35,13 @@ public class WeComNotificationSettingsEntity {
   private String imapPasswordCiphertext;
   private Long uidValidity;
   private Long lastUid;
+  @Enumerated(EnumType.STRING)
+  @Column(length = 16)
+  private InboxChannel inboxChannel;
+  private Long wecomBegin;
+  private Long wecomEnd;
+  @Column(columnDefinition = "TEXT")
+  private String wecomCursor;
   private LocalDateTime lastCheckedAt;
   private String inboxError;
   private LocalDateTime lastSentAt;
@@ -42,6 +51,12 @@ public class WeComNotificationSettingsEntity {
   private long revision;
   private Long updatedBy;
   private LocalDateTime updatedAt;
+
+  public void resetWeComWindow(Long begin) {
+    wecomBegin = begin;
+    wecomEnd = null;
+    wecomCursor = null;
+  }
 
   public boolean accepts(WeComNoticeKind kind) {
     return enabled && switch (kind) {

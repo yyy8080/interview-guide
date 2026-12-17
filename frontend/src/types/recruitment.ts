@@ -578,6 +578,7 @@ export interface ApplicationStats {
 // ========== 邮件配置与发件箱 ==========
 
 export type MailChannel = 'SMTP' | 'WECOM_API';
+export type InboxChannel = 'WECOM_API' | 'IMAP';
 export type MailSecurity = 'NONE' | 'SSL' | 'STARTTLS';
 export type EmailLogStatus = 'PENDING' | 'SENDING' | 'SENT' | 'FAILED';
 
@@ -650,6 +651,8 @@ interface WeComNotificationOptions {
 
 export interface WeComNotificationSettings extends WeComNotificationOptions {
   webhookSet: boolean;
+  inboxChannel: InboxChannel;
+  wecomInboxAvailable: boolean;
   imapHost: string | null;
   imapUsername: string | null;
   imapPasswordSet: boolean;
@@ -661,6 +664,7 @@ export interface WeComNotificationSettings extends WeComNotificationOptions {
 
 export interface WeComNotificationRequest extends WeComNotificationOptions {
   webhookUrl?: string;
+  inboxChannel?: InboxChannel;
   imapHost?: string;
   imapUsername?: string;
   imapPassword?: string;

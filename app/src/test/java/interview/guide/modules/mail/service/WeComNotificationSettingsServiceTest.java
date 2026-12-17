@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -13,6 +14,7 @@ import interview.guide.common.exception.ErrorCode;
 import interview.guide.common.transaction.TransactionalExecutor;
 import interview.guide.modules.llmprovider.service.ApiKeyEncryptionService;
 import interview.guide.modules.llmprovider.service.ApiKeyEncryptionService.EncryptedValue;
+import interview.guide.modules.mail.model.InboxChannel;
 import interview.guide.modules.mail.model.WeComNoticeKind;
 import interview.guide.modules.mail.model.WeComNotificationRequest;
 import interview.guide.modules.mail.model.WeComNotificationSettingsEntity;
@@ -20,6 +22,7 @@ import interview.guide.modules.mail.repository.WeComNoticeRepository;
 import interview.guide.modules.mail.repository.WeComNotificationSettingsRepository;
 import interview.guide.modules.mail.service.RecruitmentInboxClient.Batch;
 import jakarta.persistence.EntityManager;
+import java.time.Instant;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
@@ -44,6 +47,7 @@ class WeComNotificationSettingsServiceTest {
   @Mock RecruitmentInboxClient inbox;
   @Mock WeComBotClient bot;
   @Mock EntityManager entityManager;
+  @Mock WeComInboxService wecomInbox;
 
   private final WeComNotificationSettingsEntity settings = new WeComNotificationSettingsEntity();
   private WeComNotificationSettingsService service;
@@ -51,12 +55,12 @@ class WeComNotificationSettingsServiceTest {
   @BeforeEach
   void setUp() {
     service = new WeComNotificationSettingsService(repository, outbox, encryption, inbox, bot,
-        new TransactionalExecutor(), entityManager);
+        new TransactionalExecutor(), entityManager, wecomInbox);
     when(repository.findById(1L)).thenReturn(Optional.of(settings));
   }
 
   private WeComNotificationRequest request(boolean enabled, String url, String password) {
-    return new WeComNotificationRequest(enabled, url, true, true, true, HOST, USER, password);
+    return new WeComNotificationRequest(enabled, url, true, true, true, HOST, USER, password, null);
   }
 
   private void existingConfig() {
@@ -64,6 +68,7 @@ class WeComNotificationSettingsServiceTest {
     settings.setWebhookNonce("wn");
     settings.setWebhookCiphertext("wc");
     settings.setNotifyReply(true);
+    settings.setInboxChannel(InboxChannel.IMAP);
     settings.setImapHost(HOST);
     settings.setImapUsername(USER);
     settings.setImapPasswordNonce("pn");
@@ -152,13 +157,13 @@ class WeComNotificationSettingsServiceTest {
         .isInstanceOf(BusinessException.class).hasMessageContaining("Webhook");
     existingConfig();
     assertThatThrownBy(() -> service.update(
-        new WeComNotificationRequest(true, null, false, false, false, null, null, null), ADMIN))
+        new WeComNotificationRequest(true, null, false, false, false, null, null, null, null), ADMIN))
         .isInstanceOf(BusinessException.class).hasMessageContaining("至少");
     assertThatThrownBy(() -> service.update(
-        new WeComNotificationRequest(true, null, false, false, true, "127.0.0.1", USER, "x"), ADMIN))
+        new WeComNotificationRequest(true, null, false, false, true, "127.0.0.1", USER, "x", null), ADMIN))
         .isInstanceOf(BusinessException.class).hasMessageContaining("服务器");
     assertThatThrownBy(() -> service.update(
-        new WeComNotificationRequest(true, null, true, true, true, HOST, "new@example.test", null), ADMIN))
+        new WeComNotificationRequest(true, null, true, true, true, HOST, "new@example.test", null, null), ADMIN))
         .isInstanceOf(BusinessException.class).hasMessageContaining("授权码");
     verifyNoInteractions(inbox, bot, outbox);
     verify(repository, never()).lockSettings();
@@ -176,5 +181,57 @@ class WeComNotificationSettingsServiceTest {
     assertThat(settings.isEnabled()).isFalse();
     verify(repository, never()).lockSettings();
     verifyNoInteractions(outbox, bot);
+  }
+
+  @Test
+  @DisplayName("已配置企业微信发件时默认复用，禁用状态保存不外连，测试走应用收件接口")
+  void prefersSavedApp() {
+    when(wecomInbox.available()).thenReturn(true);
+    when(repository.lockSettings()).thenReturn(settings);
+    assertThat(service.get().inboxChannel()).isEqualTo(InboxChannel.WECOM_API);
+    var saved = service.update(new WeComNotificationRequest(false, null, true, true, true,
+        null, null, null, InboxChannel.WECOM_API), ADMIN);
+    assertThat(saved.wecomInboxAvailable()).isTrue();
+    assertThat(saved.inboxChannel()).isEqualTo(InboxChannel.WECOM_API);
+    assertThat(saved.imapPasswordSet()).isFalse();
+    assertThat(settings.getWecomBegin()).isNull();
+    verify(wecomInbox, never()).test();
+    service.testInbox();
+    verify(wecomInbox).test();
+    verifyNoInteractions(inbox, encryption, bot);
+  }
+
+  @Test
+  @DisplayName("已有 IMAP 配置不自动切换，切至企微时从启用后检查，保存其他选项不重置翻页位置")
+  void switchesWithoutReplayingHistory() {
+    existingConfig();
+    when(wecomInbox.available()).thenReturn(true);
+    when(repository.lockSettings()).thenReturn(settings);
+    assertThat(service.get().inboxChannel()).isEqualTo(InboxChannel.IMAP);
+    var request = new WeComNotificationRequest(true, null, true, true, true,
+        null, null, null, InboxChannel.WECOM_API);
+    long start = Instant.now().getEpochSecond();
+    service.update(request, ADMIN);
+    assertThat(settings.getWecomBegin()).isGreaterThan(start);
+    assertThat(settings.getLastUid()).isNull();
+    assertThat(settings.getUidValidity()).isNull();
+    assertThat(settings.getImapPasswordCiphertext()).isEqualTo("pc");
+    verify(outbox).discard(EnumSet.of(WeComNoticeKind.MAIL_REPLY));
+    settings.setWecomCursor("next");
+    service.update(request, ADMIN);
+    assertThat(settings.getWecomCursor()).isEqualTo("next");
+    verify(wecomInbox, times(1)).test();
+    verifyNoInteractions(inbox, encryption, bot);
+  }
+
+  @Test
+  @DisplayName("企微发件未配置时明确提示，不尝试使用 IMAP 或提交变更")
+  void noImplicitFallback() {
+    var request = new WeComNotificationRequest(false, null, true, true, true,
+        null, null, null, InboxChannel.WECOM_API);
+    assertThatThrownBy(() -> service.update(request, ADMIN))
+        .isInstanceOf(BusinessException.class).hasMessageContaining("发件通道");
+    verify(repository, never()).lockSettings();
+    verifyNoInteractions(inbox, encryption, outbox, bot);
   }
 }

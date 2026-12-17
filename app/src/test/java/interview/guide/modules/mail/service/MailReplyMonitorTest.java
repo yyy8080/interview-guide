@@ -3,6 +3,8 @@ package interview.guide.modules.mail.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -10,6 +12,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import interview.guide.common.transaction.TransactionalExecutor;
+import interview.guide.modules.mail.model.InboxChannel;
 import interview.guide.modules.mail.model.WeComNoticeEntity;
 import interview.guide.modules.mail.model.WeComNoticeKind;
 import interview.guide.modules.mail.model.WeComNotificationSettingsEntity;
@@ -33,8 +36,9 @@ class MailReplyMonitorTest {
   private final WeComNotificationSettingsRepository repository = mock(WeComNotificationSettingsRepository.class);
   private final EmailLogRepository logs = mock(EmailLogRepository.class);
   private final WeComNoticeRepository outbox = mock(WeComNoticeRepository.class);
+  private final WeComInboxService wecom = mock(WeComInboxService.class);
   private final MailReplyMonitor monitor = new MailReplyMonitor(
-      settings, repository, logs, outbox, new TransactionalExecutor());
+      settings, repository, logs, outbox, new TransactionalExecutor(), wecom);
   private final WeComNotificationSettingsEntity snapshot = enabledSettings();
   private final WeComNotificationSettingsEntity locked = enabledSettings();
 
@@ -93,11 +97,50 @@ class MailReplyMonitorTest {
     monitor.poll();
     assertThat(locked.getInboxError()).isNotBlank().doesNotContain("private detail");
     assertThat(locked.getLastUid()).isEqualTo(20L);
+    snapshot.setLastCheckedAt(locked.getLastCheckedAt());
     monitor.poll();
     assertThat(locked.getInboxError()).isNull();
     assertThat(locked.getUidValidity()).isEqualTo(6L);
     assertThat(locked.getLastUid()).isEqualTo(9L);
     verifyNoInteractions(logs, outbox);
+  }
+
+  @Test
+  @DisplayName("企微新回信沿用发件记录配对与脱敏逻辑，成功后才提交时间窗")
+  void matchesAppInboxWithoutImap() {
+    snapshot.setInboxChannel(InboxChannel.WECOM_API);
+    locked.setInboxChannel(InboxChannel.WECOM_API);
+    var page = new WeComInboxService.Page(120, null, null, List.of(),
+        List.of(new Reply(0, "demo@example.test", "初试")));
+    when(wecom.read(eq(snapshot), anyLong())).thenReturn(page);
+    var sent = target("demo@example.test", "初试", 20L);
+    when(logs.findReplyTargets(Set.of("demo@example.test"), Set.of("初试")))
+        .thenReturn(List.of(sent));
+    monitor.poll();
+    verify(settings, never()).checkReplies(any());
+    verify(wecom).advance(locked, page);
+    ArgumentCaptor<List<WeComNoticeEntity>> notices = ArgumentCaptor.captor();
+    verify(outbox).saveAll(notices.capture());
+    assertThat(notices.getValue()).extracting(WeComNoticeEntity::getApplicationId, WeComNoticeEntity::getMaskedSender)
+        .containsExactly(tuple(20L, "d***@example.test"));
+  }
+
+  @Test
+  @DisplayName("企微翻页位置已变化时丢弃旧批次，失败只记录脱敏的企微提示")
+  void ignoresStaleAppPage() {
+    snapshot.setInboxChannel(InboxChannel.WECOM_API);
+    locked.setInboxChannel(InboxChannel.WECOM_API);
+    locked.setWecomCursor("other");
+    when(wecom.read(eq(snapshot), anyLong()))
+        .thenReturn(new WeComInboxService.Page(20, null, null, List.of(), List.of()))
+        .thenThrow(new IllegalStateException("private"));
+    monitor.poll();
+    assertThat(locked.getLastCheckedAt()).isNull();
+    snapshot.setWecomCursor("other");
+    monitor.poll();
+    assertThat(locked.getInboxError()).contains("企业微信邮件 API").doesNotContain("private", "IMAP");
+    verify(wecom, never()).advance(any(), any());
+    verifyNoInteractions(outbox, logs);
   }
 
   @Test

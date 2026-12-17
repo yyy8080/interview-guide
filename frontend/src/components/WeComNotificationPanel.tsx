@@ -9,10 +9,15 @@ const IMAP_HOSTS = [
   'imap.exmail.qq.com', 'imap.qq.com', 'imap.163.com', 'imap.126.com',
   'imap.aliyun.com', 'imap.qiye.aliyun.com', 'imap.gmail.com', 'outlook.office365.com',
 ];
+const INBOX_CHANNELS = [
+  { value: 'WECOM_API', label: '企业微信邮件 API（复用发件配置）' },
+  { value: 'IMAP', label: 'IMAPS（SSL 993）' },
+] as const;
+const WECOM_SETUP_HINT = '请先在「发件通道配置」中保存企业微信邮件 API 的企业 ID 和应用 Secret。';
 const TOPICS = [
   { key: 'notifyApplication', title: '简历投递', detail: '首次投递或修改后重新提交' },
   { key: 'notifyInterview', title: '面试动态', detail: '在线面试交卷、确认线下面试或申请改期' },
-  { key: 'notifyReply', title: '邮件回复', detail: '候选人回复招聘邮件，需配置收件箱' },
+  { key: 'notifyReply', title: '邮件回复', detail: '候选人直接回复招聘邮件' },
 ] as const;
 const inputClass =
   'w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:border-primary-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100';
@@ -64,10 +69,14 @@ function NotificationForm({ initial }: { initial: WeComNotificationSettings }) {
   const [notice, setNotice] = useState('');
 
   const webhookUrl = webhook.trim();
+  const wecomInbox = draft.inboxChannel === 'WECOM_API';
   const imapHost = draft.imapHost || IMAP_HOSTS[0];
   const imapUsername = draft.imapUsername?.trim().toLowerCase() || '';
   const accountChanged = imapHost !== saved.imapHost || imapUsername !== saved.imapUsername;
   const canReusePassword = saved.imapPasswordSet && !accountChanged;
+  const inboxChanged = !saved.notifyReply || draft.inboxChannel !== saved.inboxChannel ||
+    (!wecomInbox && (accountChanged || !!password));
+  const canTestInbox = !inboxChanged && (wecomInbox ? saved.wecomInboxAvailable : saved.imapPasswordSet);
 
   function validate() {
     if (webhookUrl && !/^https:\/\/qyapi\.weixin\.qq\.com\/cgi-bin\/webhook\/send\?key=[\w-]{8,128}$/.test(webhookUrl)) {
@@ -75,7 +84,10 @@ function NotificationForm({ initial }: { initial: WeComNotificationSettings }) {
     }
     if (draft.enabled && !webhookUrl && !saved.webhookSet) return '请先填写群机器人 Webhook 地址。';
     if (draft.enabled && !TOPICS.some(topic => draft[topic.key])) return '请至少选择一项通知内容。';
-    if (draft.notifyReply) {
+    if (!draft.notifyReply) return;
+    if (wecomInbox) {
+      if (!saved.wecomInboxAvailable) return WECOM_SETUP_HINT;
+    } else {
       if (!imapUsername) return '请填写可收到候选人回复的邮箱账号。';
       if (!canReusePassword && !password.trim()) {
         return saved.imapPasswordSet ? '更换收件服务器或账号后，请重新填写授权码。' : '请填写收件箱授权码或密码。';
@@ -108,7 +120,8 @@ function NotificationForm({ initial }: { initial: WeComNotificationSettings }) {
           notifyInterview: draft.notifyInterview,
           notifyReply: draft.notifyReply,
           webhookUrl: webhookUrl || undefined,
-          ...(draft.notifyReply && { imapHost, imapUsername, imapPassword: password || undefined }),
+          inboxChannel: draft.notifyReply ? draft.inboxChannel : undefined,
+          ...(draft.notifyReply && !wecomInbox && { imapHost, imapUsername, imapPassword: password || undefined }),
         });
         setSaved(updated);
         setDraft(updated);
@@ -201,48 +214,75 @@ function NotificationForm({ initial }: { initial: WeComNotificationSettings }) {
         {draft.notifyReply && (
           <div className="border-t border-slate-100 pt-4 dark:border-slate-800">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">回复收件箱 · IMAPS（SSL 993）</h3>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">回复收件箱</h3>
               <button
                 type="button" className={testButtonClass}
-                disabled={!canReusePassword || !!password}
+                disabled={!canTestInbox}
                 onClick={() => void run('testInbox')}
               >
                 {busy === 'testInbox' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Inbox className="h-4 w-4" />}
                 测试收件箱
               </button>
             </div>
-            <p className={helpClass}>
-              请使用能收到候选人回复的邮箱，企业微信邮件应用 Secret 不能用于收件。启用时会先连接收件箱，之后仅匹配新收到的招聘邮件回复，不读取正文。
-            </p>
-            <div className="mt-3 grid gap-3 sm:grid-cols-3">
-              <div>
-                <label className={labelClass} htmlFor="imap-host">收件服务器</label>
-                <select
-                  id="imap-host" className={inputClass} value={imapHost}
-                  onChange={e => { setPassword(''); setDraft({ ...draft, imapHost: e.target.value }); }}
-                >
-                  {IMAP_HOSTS.map(host => <option key={host} value={host}>{host}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className={labelClass} htmlFor="imap-account">收件邮箱账号</label>
-                <input
-                  id="imap-account" type="email" className={inputClass} value={draft.imapUsername ?? ''}
-                  placeholder="hr@company.com" autoComplete="off"
-                  onChange={e => setDraft({ ...draft, imapUsername: e.target.value })}
-                />
-              </div>
-              <div>
-                <label className={labelClass} htmlFor="imap-secret">收件箱授权码 / 密码</label>
-                <input
-                  id="imap-secret" type="password" className={inputClass} autoComplete="new-password"
-                  value={password} onChange={e => setPassword(e.target.value)}
-                  placeholder={canReusePassword ? '已加密保存，留空不修改' : '请输入授权码或密码'}
-                />
-              </div>
-            </div>
-            {saved.lastCheckedAt && <p className={helpClass}>上次检查：{formatDateTime(saved.lastCheckedAt)}</p>}
-            {saved.inboxError && <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">收件失败：{saved.inboxError}</p>}
+            <fieldset className="mt-3 flex min-w-0 flex-wrap gap-x-5 gap-y-2">
+              <legend className="sr-only">收件方式</legend>
+              {INBOX_CHANNELS.map(({ value, label }) => (
+                <label key={value} className="flex items-center gap-2 text-sm text-slate-800 dark:text-slate-100">
+                  <input
+                    type="radio" name="inboxChannel" className="h-4 w-4 shrink-0 accent-primary-500"
+                    value={value} checked={draft.inboxChannel === value}
+                    onChange={() => { setPassword(''); setDraft({ ...draft, inboxChannel: value }); }}
+                  />
+                  {label}
+                </label>
+              ))}
+            </fieldset>
+            {wecomInbox ? (
+              <>
+                {!saved.wecomInboxAvailable && error !== WECOM_SETUP_HINT && (
+                  <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">{WECOM_SETUP_HINT}</p>
+                )}
+                <p className={helpClass}>
+                  仅匹配应用邮箱新收到的招聘邮件回复，无需 IMAP 授权码。企微接口返回完整邮件，系统只解析邮件头，不保存或推送正文和附件。
+                </p>
+              </>
+            ) : (
+              <>
+                <p className={helpClass}>
+                  请使用能收到候选人回复的邮箱及其 IMAP 授权码或密码。启用后只读取新邮件的邮件头，不下载正文和附件。
+                </p>
+                <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className={labelClass} htmlFor="imap-host">收件服务器</label>
+                    <select
+                      id="imap-host" className={inputClass} value={imapHost}
+                      onChange={e => { setPassword(''); setDraft({ ...draft, imapHost: e.target.value }); }}
+                    >
+                      {IMAP_HOSTS.map(host => <option key={host} value={host}>{host}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className={labelClass} htmlFor="imap-account">收件邮箱账号</label>
+                    <input
+                      id="imap-account" type="email" className={inputClass} value={draft.imapUsername ?? ''}
+                      placeholder="hr@company.com" autoComplete="off"
+                      onChange={e => setDraft({ ...draft, imapUsername: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass} htmlFor="imap-secret">收件箱授权码 / 密码</label>
+                    <input
+                      id="imap-secret" type="password" className={inputClass} autoComplete="new-password"
+                      value={password} onChange={e => setPassword(e.target.value)}
+                      placeholder={canReusePassword ? '已加密保存，留空不修改' : '请输入授权码或密码'}
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+            {inboxChanged && (!wecomInbox || saved.wecomInboxAvailable) && <p className={helpClass}>请先保存企微通知，再测试收件箱。</p>}
+            {!inboxChanged && saved.lastCheckedAt && <p className={helpClass}>上次检查：{formatDateTime(saved.lastCheckedAt)}</p>}
+            {!inboxChanged && saved.inboxError && <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">收件失败：{saved.inboxError}</p>}
           </div>
         )}
 

@@ -21,6 +21,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Base64;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
@@ -206,6 +208,184 @@ class WeComMailClientTest {
           assertThat(be.getMessage()).contains("40001");
           assertThat(be.getMessage()).doesNotContain("super_secret_val");
         });
+  }
+
+  @Test
+  @DisplayName("收件分页、读取邮件和发信复用同一应用令牌，末页忽略多余的游标")
+  void sharesTokenAcrossSendingListingAndReading() {
+    AtomicInteger tokens = serveToken();
+    AtomicReference<JsonNode> request = new AtomicReference<>();
+    AtomicReference<String> call = new AtomicReference<>();
+    server.createContext("/cgi-bin/exmail/app/compose_send", exchange -> writeJson(exchange, 200, "{\"errcode\":0}"));
+    server.createContext("/cgi-bin/exmail/app/get_mail_list", exchange -> {
+      call.set(exchange.getRequestMethod() + " " + exchange.getRequestURI().getQuery());
+      request.set(objectMapper.readTree(exchange.getRequestBody()));
+      if (request.get().has("cursor")) {
+        writeJson(exchange, 200, """
+            {"errcode":0,"mail_list":[],"has_more":0,"next_cursor":"ignored"}
+            """);
+      } else {
+        writeJson(exchange, 200, """
+            {"errcode":0,"mail_list":[{"mail_id":"a+1="},{"mail_id":"b2"}],
+             "has_more":1,"next_cursor":"next+/="}
+            """);
+      }
+    });
+    server.createContext("/cgi-bin/exmail/app/read_mail", exchange -> {
+      call.set(exchange.getRequestMethod() + " " + exchange.getRequestURI().getQuery());
+      request.set(objectMapper.readTree(exchange.getRequestBody()));
+      writeJson(exchange, 200, """
+          {"errcode":0,"mail_data":"From: reply@example.com\\r\\nSubject: Re: 面试\\r\\n\\r\\n仅限正文"}
+          """);
+    });
+    server.start();
+    var config = wecomConfig(true, "corp", "test-secret");
+    client.sendMail(config, "reply@example.com", "面试", "测试", null);
+    var page = client.listInbox(config, 100, 200, null, 2);
+    assertThat(call.get()).isEqualTo("POST access_token=mock-1");
+    assertThat(request.get()).isEqualTo(objectMapper.readTree("""
+        {"begin_time":100,"end_time":200,"limit":2}
+        """));
+    assertThat(page.mailIds()).containsExactly("a+1=", "b2");
+    assertThat(page.nextCursor()).isEqualTo("next+/=");
+    assertThat(page.toString()).doesNotContain("a+1=", "next+/=");
+
+    var last = client.listInbox(config, 100, 200, page.nextCursor(), 2);
+    assertThat(request.get().path("cursor").asString()).isEqualTo("next+/=");
+    assertThat(last.mailIds()).isEmpty();
+    assertThat(last.nextCursor()).isNull();
+    assertThat(client.readMailHeaders(config, page.mailIds().getFirst()))
+        .isEqualTo("From: reply@example.com\r\nSubject: Re: 面试\r\n\r\n");
+    assertThat(call.get()).isEqualTo("POST access_token=mock-1");
+    assertThat(request.get()).isEqualTo(objectMapper.readTree("{\"mail_id\":\"a+1=\"}"));
+    assertThat(tokens.get()).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("读取大邮件以流式解码 EML，仅返回邮件头，兼容字段顺序和分块传输")
+  void streamsLargeMessageWithoutReturningItsBody() {
+    serveToken();
+    server.createContext("/cgi-bin/exmail/app/read_mail", exchange -> {
+      exchange.sendResponseHeaders(200, 0);
+      try (OutputStream response = exchange.getResponseBody()) {
+        String prefix = "{\"mail_data\":\"From: demo@example.test\\nSubject: Re: job\\n\\n";
+        response.write(prefix.getBytes(StandardCharsets.UTF_8));
+        byte[] block = "x".repeat(8192).getBytes(StandardCharsets.UTF_8);
+        for (int i = 0; i < 2600; i++) {
+          response.write(block);
+        }
+        response.write("\",\"errcode\":0}".getBytes(StandardCharsets.UTF_8));
+      }
+    });
+    server.start();
+    assertThat(client.readMailHeaders(wecomConfig(true, "corp", "test-secret"), "large"))
+        .isEqualTo("From: demo@example.test\nSubject: Re: job\n\n");
+  }
+
+  @Test
+  @DisplayName("读取邮件时令牌过期只重试一次，并支持带换行的 Base64 格式 EML")
+  void retriesReadingOnceAndDecodesBase64Eml() {
+    AtomicInteger tokens = serveToken();
+    AtomicInteger reads = new AtomicInteger();
+    String headers = "From: demo@example.com\r\nSubject: 回复：岗位\r\n\r\n";
+    String encoded = Base64.getMimeEncoder()
+        .encodeToString((headers + "private".repeat(32000)).getBytes(StandardCharsets.UTF_8));
+    server.createContext("/cgi-bin/exmail/app/read_mail", exchange -> {
+      if (reads.incrementAndGet() == 2 && "access_token=mock-2".equals(exchange.getRequestURI().getQuery())) {
+        writeJson(exchange, 200, objectMapper.writeValueAsString(Map.of("errcode", 0, "mail_data", encoded)));
+      } else {
+        writeJson(exchange, 200, "{\"errcode\":40014,\"errmsg\":\"sensitive-upstream\"}");
+      }
+    });
+    server.start();
+    var config = wecomConfig(true, "corp", "test-secret");
+    assertThat(client.readMailHeaders(config, "m1")).isEqualTo(headers);
+    assertThat(tokens.get()).isEqualTo(2);
+    assertThatThrownBy(() -> client.readMailHeaders(config, "m2"))
+        .isInstanceOf(BusinessException.class).hasMessageContaining("40014")
+        .hasMessageNotContaining("sensitive-upstream");
+    assertThat(reads.get()).isEqualTo(4);
+    assertThat(tokens.get()).isEqualTo(3);
+  }
+
+  @Test
+  @DisplayName("令牌接口拒绝无效状态码、缺失令牌或过期时间，不缓存异常响应且不回显错误详情")
+  void rejectsMalformedTokensWithoutLeakingCredentials() {
+    AtomicReference<String> value = new AtomicReference<>();
+    server.createContext("/cgi-bin/gettoken", exchange -> writeJson(exchange, 200, value.get()));
+    server.createContext("/cgi-bin/exmail/app/get_mail_list", exchange -> writeJson(exchange, 200,
+        "{\"errcode\":0,\"has_more\":0,\"mail_list\":[]}"));
+    server.start();
+    var config = wecomConfig(true, "corp", "test-secret");
+    for (String body : List.of(
+        "{\"errcode\":40013,\"errmsg\":\"test-secret\"}",
+        "{\"errcode\":\"0\",\"access_token\":\"test-secret\",\"expires_in\":7200}",
+        "{\"errcode\":0,\"expires_in\":7200}",
+        "{\"errcode\":0,\"access_token\":1234,\"expires_in\":7200}",
+        "{\"errcode\":0,\"access_token\":\"test-secret\",\"expires_in\":0}",
+        "{\"errcode\":0,\"access_token\":\"test-secret\"}",
+        "{\"errcode\":0,\"access_token\":\"test-secret\",\"expires_in\":7200} []")) {
+      value.set(body);
+      assertThatThrownBy(() -> client.listInbox(config, 1, 2, null, 2))
+          .isInstanceOf(BusinessException.class).hasMessageNotContaining("test-secret");
+    }
+  }
+
+  @Test
+  @DisplayName("拒绝无法确认完整性的列表、邮件标识与分页游标，不能误报检查成功")
+  void rejectsIncompleteListOrStalledCursor() {
+    serveToken();
+    AtomicReference<String> value = new AtomicReference<>();
+    server.createContext("/cgi-bin/exmail/app/get_mail_list", exchange -> writeJson(exchange, 200, value.get()));
+    server.start();
+    var config = wecomConfig(true, "corp", "test-secret");
+    for (String body : List.of(
+        "{\"errcode\":48002,\"errmsg\":\"sensitive-upstream\"}",
+        "{\"errcode\":0,\"has_more\":0}",
+        "{\"errcode\":0,\"mail_list\":[],\"has_more\":true}",
+        "{\"errcode\":0,\"mail_list\":[{\"mail_id\":null}],\"has_more\":0}",
+        "{\"errcode\":0,\"mail_list\":[],\"has_more\":1}",
+        "{\"errcode\":0,\"mail_list\":[],\"has_more\":1,\"next_cursor\":\"same\"}")) {
+      value.set(body);
+      assertThatThrownBy(() -> client.listInbox(config, 1, 2, "same", 2))
+          .isInstanceOf(BusinessException.class).hasMessageNotContaining("sensitive-upstream");
+    }
+  }
+
+  @Test
+  @DisplayName("单封已删除或邮件头异常时跳过，应用权限错误和无效 API 响应仍应中断")
+  void skipsOnlyDeletedAndMalformedEml() {
+    serveToken();
+    AtomicReference<String> value = new AtomicReference<>();
+    server.createContext("/cgi-bin/exmail/app/read_mail", exchange -> writeJson(exchange, 200, value.get()));
+    server.start();
+    var config = wecomConfig(true, "corp", "test-secret");
+    value.set("{\"errcode\":710004,\"errmsg\":\"removed\"}");
+    assertThat(client.readMailHeaders(config, "gone")).isEmpty();
+    value.set("{\"errcode\":0,\"mail_data\":\"not an eml!\"}");
+    assertThat(client.readMailHeaders(config, "broken")).isEmpty();
+    value.set("{\"errcode\":48002,\"errmsg\":\"sensitive-upstream\"}");
+    assertThatThrownBy(() -> client.readMailHeaders(config, "m1"))
+        .isInstanceOf(BusinessException.class).hasMessageContaining("48002")
+        .hasMessageNotContaining("sensitive-upstream");
+    for (String invalid : List.of(
+        "{\"errcode\":0}",
+        "{\"errcode\":0,\"mail_data\":{}}",
+        "{\"errcode\":0,\"errcode\":0,\"mail_data\":\"sensitive-upstream\"}",
+        "{\"mail_data\":\"sensitive-upstream\"}",
+        "{\"errcode\":0,\"mail_data\":\"sensitive-upstream")) {
+      value.set(invalid);
+      assertThatThrownBy(() -> client.readMailHeaders(config, "m2"))
+          .isInstanceOf(BusinessException.class).hasMessageNotContaining("sensitive-upstream");
+    }
+  }
+
+  private AtomicInteger serveToken() {
+    AtomicInteger calls = new AtomicInteger();
+    server.createContext("/cgi-bin/gettoken", exchange -> writeJson(exchange, 200, """
+        {"errcode":0,"access_token":"mock-%d","expires_in":7200}
+        """.formatted(calls.incrementAndGet())));
+    return calls;
   }
 
   private ResolvedMailConfig wecomConfig(boolean enabled, String corpId, String secret) {

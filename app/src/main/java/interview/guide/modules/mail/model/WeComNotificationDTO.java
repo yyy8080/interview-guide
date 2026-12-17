@@ -8,6 +8,8 @@ public record WeComNotificationDTO(
     boolean notifyApplication,
     boolean notifyInterview,
     boolean notifyReply,
+    InboxChannel inboxChannel,
+    boolean wecomInboxAvailable,
     String imapHost,
     String imapUsername,
     boolean imapPasswordSet,

@@ -12,7 +12,8 @@ public record WeComNotificationRequest(
     @NotNull Boolean notifyReply,
     @Size(max = 128) String imapHost,
     @Email @Size(max = 255) String imapUsername,
-    @Size(max = 1024) String imapPassword
+    @Size(max = 1024) String imapPassword,
+    InboxChannel inboxChannel
 ) {
   @Override
   public String toString() {

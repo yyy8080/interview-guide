@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -19,6 +20,7 @@ import interview.guide.modules.mail.model.MailSettingsEntity;
 import interview.guide.modules.mail.model.MailSettingsRequest;
 import interview.guide.modules.mail.repository.MailSettingsRepository;
 import interview.guide.modules.mail.service.MailSettingsService.ResolvedMailConfig;
+import interview.guide.modules.mail.service.MailSettingsService.WeComAccountChangedEvent;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,6 +29,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("邮件配置与双通道投递服务测试")
@@ -41,6 +44,9 @@ class MailSettingsAndDeliveryServiceTest {
   @Mock
   private WeComMailClient weComMailClient;
 
+  @Mock
+  private ApplicationEventPublisher events;
+
   private MailSettingsService settingsService;
   private MailDeliveryService deliveryService;
 
@@ -49,7 +55,7 @@ class MailSettingsAndDeliveryServiceTest {
     RecruitmentProperties props = new RecruitmentProperties();
     props.setCompanyName("默认科技");
     props.setPortalBaseUrl("https://careers.example.com/");
-    settingsService = new MailSettingsService(repository, encryptionService, props);
+    settingsService = new MailSettingsService(repository, encryptionService, props, events);
     deliveryService = new MailDeliveryService(settingsService, weComMailClient);
   }
 
@@ -113,6 +119,7 @@ class MailSettingsAndDeliveryServiceTest {
     ), 10L);
 
     assertThat(secondSave.wecomSecretSet()).isTrue();
+    verify(events, times(1)).publishEvent(any(WeComAccountChangedEvent.class));
 
     ResolvedMailConfig resolved = settingsService.resolve();
     assertThat(resolved.channel()).isEqualTo(MailChannel.WECOM_API);
