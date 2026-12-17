@@ -283,6 +283,9 @@ app:
     max-resume-image-size-bytes: ${APP_RECRUITMENT_MAX_RESUME_IMAGE_SIZE_BYTES:10485760}
     # 发件箱扫描间隔（毫秒）
     mail-dispatch-interval-ms: ${APP_RECRUITMENT_MAIL_DISPATCH_INTERVAL_MS:30000}
+    # 企业微信群机器人发件箱与 IMAPS 回复检测（默认均关闭，管理员可在邮件设置启用）
+    wecom-notification-interval-ms: ${APP_RECRUITMENT_WECOM_NOTIFICATION_INTERVAL_MS:5000}
+    inbox-poll-interval-ms: ${APP_RECRUITMENT_INBOX_POLL_INTERVAL_MS:60000}
     otp:
       ttl: ${APP_RECRUITMENT_OTP_TTL:10m}
       cooldown: ${APP_RECRUITMENT_OTP_COOLDOWN:60s}

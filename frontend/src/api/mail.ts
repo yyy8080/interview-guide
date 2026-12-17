@@ -8,7 +8,11 @@ import type {
   MailSettingsRequest,
   PageResult,
   WeComEmailAccount,
+  WeComNotificationRequest,
+  WeComNotificationSettings,
 } from '../types/recruitment';
+
+const notificationsUrl = '/api/admin/mail/wecom/notifications';
 
 export const mailApi = {
   getSettings(): Promise<MailSettings> {
@@ -21,6 +25,22 @@ export const mailApi = {
 
   queryWeComAccount(): Promise<WeComEmailAccount> {
     return request.get('/api/admin/mail/wecom/account');
+  },
+
+  getWeComNotifications(): Promise<WeComNotificationSettings> {
+    return request.get(notificationsUrl);
+  },
+
+  updateWeComNotifications(payload: WeComNotificationRequest): Promise<WeComNotificationSettings> {
+    return request.put(notificationsUrl, payload);
+  },
+
+  testWeComNotifications(): Promise<void> {
+    return request.post(`${notificationsUrl}/test`);
+  },
+
+  testWeComInbox(): Promise<void> {
+    return request.post(`${notificationsUrl}/test-inbox`);
   },
 
   sendTest(to: string): Promise<void> {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  Bell,
   Building2,
   CheckCircle2,
   ChevronLeft,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react';
 import { mailApi } from '../../api/mail';
 import { getErrorMessage } from '../../api/request';
+import WeComNotificationPanel from '../../components/WeComNotificationPanel';
 import { formatDateTime } from '../../utils/date';
 import {
   EMAIL_LOG_STATUS_LABELS,
@@ -31,7 +33,7 @@ import {
   type WeComEmailAccount,
 } from '../../types/recruitment';
 
-type MailTab = 'smtp' | 'templates' | 'logs';
+type MailTab = 'smtp' | 'notifications' | 'templates' | 'logs';
 
 const COMMON_VARIABLES = ['companyName', 'contactInfo', 'portalUrl'];
 const LOG_PAGE_SIZE = 20;
@@ -282,18 +284,18 @@ export default function MailSettingsPage() {
       <div>
         <h1 className="text-2xl font-bold text-slate-900 dark:text-white">邮件设置</h1>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          支持企业微信邮件 API 与标准 SMTP 双通道发信（密钥 AES-GCM 加密保存）、通知邮件模板及发件箱重试记录
+          管理 SMTP 或企业微信邮件 API 发信、邮件模板与发送记录，也可通过企业微信群机器人接收招聘动态。
         </p>
       </div>
 
-      {notice && (
+      {tab !== 'notifications' && notice && (
         <div className="flex items-center gap-2 rounded-xl bg-emerald-50 px-4 py-2.5 text-sm text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-300">
           <CheckCircle2 className="h-4 w-4 shrink-0" />
           {notice}
         </div>
       )}
 
-      {error && (
+      {tab !== 'notifications' && error && (
         <div className="rounded-xl bg-red-50 px-4 py-2.5 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">
           {error}
         </div>
@@ -302,6 +304,7 @@ export default function MailSettingsPage() {
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2 dark:border-slate-700">
         {[
           { key: 'smtp', label: '发件通道配置', icon: Settings2 },
+          { key: 'notifications', label: '企微通知', icon: Bell },
           { key: 'templates', label: '邮件模板', icon: FileText },
           { key: 'logs', label: '发送日志', icon: Mail },
         ].map(item => (
@@ -615,6 +618,8 @@ export default function MailSettingsPage() {
           </form>
         </div>
       )}
+
+      {tab === 'notifications' && <WeComNotificationPanel />}
 
       {/* 2. 邮件模板 */}
       {tab === 'templates' && (

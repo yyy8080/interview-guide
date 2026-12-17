@@ -24,14 +24,20 @@ import {
   type PublicJobDetail,
 } from '../../types/job';
 import {
-   inferDefaultCandidateTrack,
+  inferDefaultCandidateTrack,
   type CandidateJobInvitationStatus,
   type CandidateProfile,
   type CandidateTrack,
 } from '../../types/recruitment';
 import CandidateLevelSelector from '../../components/CandidateLevelSelector';
 import CandidateTrackSelector from '../../components/CandidateTrackSelector';
-import { usePublicInviteOnly } from './usePublicInviteOnly';
+import { usePublicInviteOnly, watchApplicationPolicy } from './usePublicInviteOnly';
+
+function getUnavailableTitle(status: CandidateJobInvitationStatus) {
+  if (status.revoked) return '本岗位的面试邀请已撤销';
+  if (!status.inviteOnly) return '当前邮箱暂不能投递此岗位';
+  return status.expired ? '本岗位的面试邀请已过期' : '该邮箱未获本岗位的投递邀请';
+}
 
 export default function CareerJobDetailPage() {
   const { jobId } = useParams<{ jobId: string }>();
@@ -46,7 +52,7 @@ export default function CareerJobDetailPage() {
   const [invError, setInvError] = useState<string | null>(null);
   const [invRetry, setInvRetry] = useState(0);
   const publicInviteOnly = usePublicInviteOnly(!candidate);
-  const inviteOnly = candidate ? invStatus?.inviteOnly ?? true : publicInviteOnly;
+  const inviteOnly = candidate ? invStatus?.inviteOnly ?? null : publicInviteOnly;
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [candidateLevel, setCandidateLevel] = useState<JobDifficulty>('mid');
@@ -95,22 +101,19 @@ export default function CareerJobDetailPage() {
     setInvStatus(null);
     setInvError(null);
     if (!candidate || !job) return;
-    let cancelled = false;
-    candidateApi
-      .getJobInvitation(job.id)
-      .then(res => {
-        if (!cancelled) {
-          setInvStatus(res);
-        }
-      })
-      .catch(err => {
-        if (!cancelled) {
-          setInvError(getErrorMessage(err));
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+    return watchApplicationPolicy(
+      () => candidateApi.getJobInvitation(job.id),
+      status => {
+        setInvStatus(status);
+        setInvError(null);
+        if (!status.canApply) setConfirmApplyOpen(false);
+      },
+      err => {
+        setInvError(getErrorMessage(err));
+        setInvStatus(null);
+        setConfirmApplyOpen(false);
+      },
+    );
   }, [candidate, job, invRetry]);
 
   const handleApply = (e: React.FormEvent) => {
@@ -134,7 +137,7 @@ export default function CareerJobDetailPage() {
   };
 
   const executeApply = async () => {
-    if (!job || !file) return;
+    if (!job || !file || !invStatus?.canApply) return;
     // 先关闭确认框，改由等待浮层展示上传解析进度
     setConfirmApplyOpen(false);
     setSubmitting(true);
@@ -248,14 +251,16 @@ export default function CareerJobDetailPage() {
         </h2>
         <ol className="list-decimal space-y-1 pl-5 text-sm text-slate-600 dark:text-slate-300">
           <li>
-            {inviteOnly ? '验证收到本岗位邀请的邮箱' : '验证个人邮箱'}，选择技术方向偏好（偏向前端 / 偏向后端）与应聘定位并上传真实简历
+            {inviteOnly ? '验证收到本岗位邀请的邮箱' : '验证个人邮箱'}，选择技术方向和应聘定位，上传真实简历。
           </li>
           <li>
-            后续简历初筛与在线 AI 出题（{INTERVIEW_MODE_LABELS[job.interviewMode]}，约 {job.questionCount} 题
-            {job.timeLimitMinutes ? `，限时 ${job.timeLimitMinutes} 分钟` : ''}）全程按您投递时所选方向进行，答题时无需额外再选方向（答题时禁止搜题，后台会有提交审查）
+            提交后在「我的投递」查看进度。进入在线考核后，如有笔试，请先完成笔试，再参加面试。
           </li>
-          <li>AI 自动评估与 HR 复核（若简历存在造假将直接不通过）</li>
-          <li>审核通过后通过邮件邀请您参加线下面试</li>
+          <li>
+            面试形式：{INTERVIEW_MODE_LABELS[job.interviewMode]}，约 {job.questionCount} 题
+            {job.timeLimitMinutes ? `，限时 ${job.timeLimitMinutes} 分钟` : ''}。答题时禁止搜题，后台会有提交审查。
+          </li>
+          <li>通过 AI 评估和 HR 复核后，请留意邮箱中的线下面试安排。</li>
         </ol>
       </div>
 
@@ -267,9 +272,11 @@ export default function CareerJobDetailPage() {
           <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl bg-slate-50 p-3.5 sm:p-4 dark:bg-slate-800/60">
             <div className="space-y-1">
               <p className="text-sm text-slate-700 dark:text-slate-200">
-                {inviteOnly
-                  ? '本岗位仅限受邀候选人投递。请先验证收到面试邀请的邮箱。'
-                  : '本岗位开放投递，无需邀请。请先验证邮箱，再提交简历。'}
+                {inviteOnly === null
+                  ? '请先验证邮箱，确认是否可以投递此职位。'
+                  : inviteOnly
+                    ? '本岗位仅限受邀候选人投递。请先验证收到面试邀请的邮箱。'
+                    : '本岗位开放投递，无需邀请。验证常用邮箱后即可上传简历。'}
               </p>
               <p className="text-xs text-amber-700 dark:text-amber-300">
                 提示：提交简历仅有两次机会且不允许造假，否则会直接不通过。
@@ -280,7 +287,7 @@ export default function CareerJobDetailPage() {
               className="btn-primary flex w-full items-center justify-center gap-2 rounded-xl px-6 py-3 text-sm sm:w-auto sm:py-2.5"
             >
               <Send className="h-4 w-4" />
-              {inviteOnly ? '验证受邀邮箱并投递' : '验证邮箱并投递'}
+              {inviteOnly === null ? '验证邮箱并继续' : inviteOnly ? '验证受邀邮箱并投递' : '验证邮箱并投递'}
             </Link>
           </div>
         ) : invError ? (
@@ -302,7 +309,7 @@ export default function CareerJobDetailPage() {
           >
             <div className="flex items-center gap-2 font-semibold">
               <ShieldAlert className="h-5 w-5 shrink-0 text-rose-600 dark:text-rose-400" />
-              {invStatus.revoked ? '本岗位的面试邀请已撤销' : invStatus.expired ? '本岗位的面试邀请已过期' : '该邮箱未获本岗位的投递邀请'}
+              {getUnavailableTitle(invStatus)}
             </div>
             <p className="leading-relaxed">
               {invStatus.message || '当前邮箱暂不能投递此岗位，请联系招聘方。'}
@@ -322,9 +329,10 @@ export default function CareerJobDetailPage() {
             <div className="flex flex-wrap items-center gap-2 text-xs text-emerald-700 dark:text-emerald-400">
               <CheckCircle2 className="h-4 w-4" />
               <span>当前验证邮箱：{candidate.email}</span>
-              {invStatus.invited && (
+              {(inviteOnly === false || invStatus.invited) && (
                 <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 font-medium text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">
-                  已获本岗位面试邀请{invStatus.skipScreening ? ' · 免初筛直通面试' : ''}
+                  {inviteOnly === false ? '开放投递' : '已获本岗位面试邀请'}
+                  {invStatus.skipScreening ? ' · 免初筛直通面试' : ''}
                 </span>
               )}
             </div>

@@ -190,7 +190,7 @@ export default function CandidateApplicationsPage() {
         <div className="min-w-0">
           <h1 className="text-xl font-bold text-slate-900 sm:text-2xl dark:text-white">我的投递</h1>
           <p className="mt-1 text-xs text-slate-500 sm:text-sm dark:text-slate-400">
-            查看简历初筛进度、完成在线 AI 面试或确认线下面试安排
+            查看简历初筛进度、参加在线笔试和面试，或确认线下面试安排
           </p>
         </div>
         <button
@@ -301,7 +301,7 @@ export default function CandidateApplicationsPage() {
               {app.stage === 'SCREENING' && (
                 <div className="space-y-3">
                   <p className="text-sm text-slate-600 dark:text-slate-300">
-                    我们正在对您的简历进行智能筛选，筛选通过后将自动开启在线面试并发送邮件通知。
+                    简历已提交。初筛通过后，您可以从这里进入在线面试。如岗位设有笔试，请先完成笔试。
                   </p>
                   <AiWaitingPanel
                     variant="card"
@@ -323,7 +323,7 @@ export default function CandidateApplicationsPage() {
                   </div>
                   {app.inviteExpiresAt && (
                     <div className="mt-1 text-xs opacity-80">
-                      请在 {formatDateTime(app.inviteExpiresAt)} 前完成在线面试
+                      请在 {formatDateTime(app.inviteExpiresAt)} 前开始在线面试。如有笔试，请预留作答时间。
                     </div>
                   )}
                 </div>
@@ -490,7 +490,7 @@ export default function CandidateApplicationsPage() {
 
               {app.stage === 'EXPIRED' && (
                 <p className="text-sm text-slate-500 dark:text-slate-400">
-                  在线面试邀请已超过有效期。
+                  本次在线面试的开始期限已过。如需重新安排，请联系招聘方。
                 </p>
               )}
 

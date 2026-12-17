@@ -94,9 +94,11 @@ export default function CandidateLoginPage() {
             {inviteOnly ? '候选人受邀邮箱验证' : '候选人邮箱验证'}
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            {inviteOnly
-              ? '请使用收到邀请或已投递简历的邮箱获取验证码。'
-              : '请使用常用邮箱获取验证码，验证后即可投递简历或查看进度。'}
+            {inviteOnly === null
+              ? '请输入邮箱获取验证码。查看已有投递时，请使用原投递邮箱。'
+              : inviteOnly
+                ? '请使用收到邀请或已投递简历的邮箱获取验证码。'
+                : '当前开放投递，无需邀请。验证常用邮箱后即可提交简历，已有投递请使用原邮箱登录。'}
           </p>
         </div>
 

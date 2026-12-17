@@ -641,6 +641,31 @@ export interface WeComEmailAccount {
   aliasList: string[];
 }
 
+interface WeComNotificationOptions {
+  enabled: boolean;
+  notifyApplication: boolean;
+  notifyInterview: boolean;
+  notifyReply: boolean;
+}
+
+export interface WeComNotificationSettings extends WeComNotificationOptions {
+  webhookSet: boolean;
+  imapHost: string | null;
+  imapUsername: string | null;
+  imapPasswordSet: boolean;
+  lastCheckedAt: string | null;
+  inboxError: string | null;
+  lastSentAt: string | null;
+  deliveryError: string | null;
+}
+
+export interface WeComNotificationRequest extends WeComNotificationOptions {
+  webhookUrl?: string;
+  imapHost?: string;
+  imapUsername?: string;
+  imapPassword?: string;
+}
+
 export interface EmailTemplateItem {
   code: string;
   name: string;

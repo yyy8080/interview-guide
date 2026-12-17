@@ -67,6 +67,18 @@ public class ApplicationStateMachine {
     writeLog(application.getId(), application.getStatus(), application.getStatus(), operatorType, operatorId, remark);
   }
 
+  /** 改期不改变投递状态；只在发起新申请时通知，后续更新备注仅记审计。 */
+  public void recordReschedule(ApplicationEntity application, Long candidateId, String note,
+                               boolean newRequest) {
+    String action = newRequest ? "候选人申请改期：" : "候选人更新改期备注：";
+    log(application, OperatorType.CANDIDATE, candidateId, action + note);
+    if (newRequest) {
+      eventPublisher.publishEvent(new RescheduleRequestedEvent(application.getId()));
+    }
+  }
+
+  public record RescheduleRequestedEvent(Long applicationId) {}
+
   /** 当前状态是否允许迁移到目标状态 */
   public boolean canTransit(ApplicationEntity application, ApplicationStatus target) {
     return application.getStatus() != null && application.getStatus().canTransitTo(target);

@@ -261,7 +261,30 @@ class CandidateApplicationServiceTest {
     assertThat(rescheduled.stage()).isEqualTo(CandidateStage.OFFLINE_CONFIRMED);
     assertThat(rescheduled.offlineInterview().confirmStatus()).isEqualTo(CandidateApplicationService.CONFIRM_RESCHEDULE);
     assertThat(rescheduled.offlineInterview().candidateNote()).isEqualTo("周三下午有毕业答辩，希望改到周五");
-    verify(stateMachine).log(eq(app), eq(OperatorType.CANDIDATE), eq(99L), any());
+    verify(stateMachine).recordReschedule(app, 99L, "周三下午有毕业答辩，希望改到周五", true);
+  }
+
+  @Test
+  @DisplayName("改期申请未处理时更新备注不重复通知，招聘方重新排期后可再次发起申请")
+  void onlyStartsANewRescheduleAfterScheduleReset() {
+    ApplicationEntity app = new ApplicationEntity();
+    app.setId(200L);
+    app.setJobId(5L);
+    app.setCandidateId(99L);
+    app.setStatus(ApplicationStatus.OFFLINE_SCHEDULED);
+    InterviewScheduleEntity schedule = new InterviewScheduleEntity();
+    schedule.setCandidateConfirmStatus(CandidateApplicationService.CONFIRM_RESCHEDULE);
+    when(applicationRepository.findByIdForUpdate(200L)).thenReturn(Optional.of(app));
+    when(scheduleRepository.findByApplicationId(200L)).thenReturn(Optional.of(schedule));
+    when(jobPositionRepository.findById(5L)).thenReturn(Optional.of(openJob(true, InterviewMode.BOTH)));
+
+    var edited = service.requestReschedule(99L, 200L, "  周五下午有空  ");
+    assertThat(edited.offlineInterview().candidateNote()).isEqualTo("周五下午有空");
+    verify(stateMachine).recordReschedule(app, 99L, "周五下午有空", false);
+
+    schedule.setCandidateConfirmStatus(CandidateApplicationService.CONFIRM_PENDING);
+    service.requestReschedule(99L, 200L, "希望改到下周");
+    verify(stateMachine).recordReschedule(app, 99L, "希望改到下周", true);
   }
 
   @Test

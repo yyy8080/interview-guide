@@ -2,7 +2,9 @@ package interview.guide.modules.recruitment.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
@@ -124,6 +126,25 @@ class ApplicationStateMachineTest {
 
       verify(eventPublisher).publishEvent(
           new ApplicationStatusChangedEvent(10L, null, ApplicationStatus.SUBMITTED));
+    }
+
+    @Test
+    @DisplayName("申请改期和更新备注均保留审计，仅首次申请发布改期事件，不触发投递状态变更")
+    void auditsEveryRescheduleEditButPublishesOnlyOneRequest() {
+      var app = new ApplicationEntity();
+      app.setId(12L);
+      app.setStatus(ApplicationStatus.OFFLINE_CONFIRMED);
+
+      stateMachine.recordReschedule(app, 99L, "希望改到周五", true);
+      stateMachine.recordReschedule(app, 99L, "周五下午方便", false);
+
+      var logs = ArgumentCaptor.forClass(ApplicationStatusLogEntity.class);
+      verify(statusLogRepository, times(2)).save(logs.capture());
+      assertThat(logs.getAllValues()).extracting(ApplicationStatusLogEntity::getRemark)
+          .containsExactly("候选人申请改期：希望改到周五", "候选人更新改期备注：周五下午方便");
+      assertThat(app.getStatus()).isEqualTo(ApplicationStatus.OFFLINE_CONFIRMED);
+      verify(eventPublisher).publishEvent(new ApplicationStateMachine.RescheduleRequestedEvent(12L));
+      verifyNoMoreInteractions(eventPublisher);
     }
 
     @Test

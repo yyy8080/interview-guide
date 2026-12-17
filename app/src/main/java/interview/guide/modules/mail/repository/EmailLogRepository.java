@@ -3,6 +3,7 @@ package interview.guide.modules.mail.repository;
 import interview.guide.modules.mail.model.EmailLogEntity;
 import interview.guide.modules.mail.model.EmailLogStatus;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -21,6 +22,23 @@ public interface EmailLogRepository extends JpaRepository<EmailLogEntity, Long> 
   Page<EmailLogEntity> findByStatusOrderByIdDesc(EmailLogStatus status, Pageable pageable);
 
   List<EmailLogEntity> findByApplicationIdOrderByIdDesc(Long applicationId);
+
+  /** 批量关联候选人邮件回复，不加载邮件正文或附件。 */
+  @Query("""
+      SELECT LOWER(e.toAddress) AS recipient, e.subject AS subject, e.applicationId AS applicationId
+      FROM EmailLogEntity e
+      WHERE e.status = SENT AND e.templateCode <> 'VERIFICATION_CODE'
+        AND LOWER(e.toAddress) IN :addresses AND e.subject IN :subjects
+      GROUP BY LOWER(e.toAddress), e.subject, e.applicationId
+      """)
+  List<ReplyTarget> findReplyTargets(@Param("addresses") Collection<String> addresses,
+                                     @Param("subjects") Collection<String> subjects);
+
+  interface ReplyTarget {
+    String getRecipient();
+    String getSubject();
+    Long getApplicationId();
+  }
 
   /** 到期待发送的邮件 */
   @Query("""

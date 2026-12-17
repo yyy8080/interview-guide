@@ -224,6 +224,16 @@ pnpm --dir frontend run build
   1. 通道选择 **SMTP**，填写 SMTP 服务器地址（如 `smtp.exmail.qq.com` / `smtp.feishu.cn`）、端口（SSL 常用 `465`，STARTTLS 常用 `587`）、发件账号与客户端专用授权码。
   2. 保存后点击「发送测试邮件」验证连通性。
 
+#### 企微通知（可选）
+
+群机器人通知默认关闭，与上述发信通道独立。群内仅推送招聘摘要，不发送简历或邮件正文。
+
+1. 在招聘团队的企业微信群添加机器人，复制完整 Webhook 地址（`https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…`）。管理员进入「邮件设置 → 企微通知」，粘贴地址并保存，点击「发送测试通知」确认群内收到消息。测试无需先启用。
+2. 如需「邮件回复」提醒，勾选该项，选择收件服务器，填写**实际收到候选人回复**的邮箱账号及密码或授权码，保存后点击「测试收件箱」。邮箱须支持 IMAPS（SSL，端口 `993`）密码或授权码登录，企业微信自建应用的 `Secret` 不能用于收件。
+3. 选择要接收的通知：简历投递与重提、面试动态（在线交卷、确认线下面试、申请改期）、邮件回复。勾选「启用企业微信群通知」并保存。
+
+系统只检查启用后收到的新邮件头，不读取正文或附件，也不改变已读状态。回复的发件邮箱、去掉 `Re:` 或「回复：」等前缀后的主题，须分别与系统已发送邮件日志中的收件邮箱、主题一致；验证码邮件不参与匹配。
+
 ### 3. 创建招聘岗位（`/admin/jobs`）
 在岗位新建/编辑页按需开启全链路能力：
 - **AI 简历初筛（默认 60 分 + 1 次修改重提机会）与未通过原因透明反馈**：新建岗位默认初筛分数线为 **60 分**（可通过环境变量 `APP_RECRUITMENT_DEFAULT_SCREENING_THRESHOLD` 调整系统缺省值，或在单个岗位中自定义分数线）；首次未通过初筛时，求职者可在 `/careers/me`「我的投递」及结果通知邮件（`{rejectReason}` 变量）中查看脱敏的具体未通过原因与主要差距，并获得 **1 次修改完善并重新上传简历** 重新触发初筛的机会（可通过环境变量 `APP_RECRUITMENT_MAX_RESUME_REVISIONS` 配置次数，默认 `1`；机会用完仍未达线则不可再重提，且 HR 内部人工复审评语 `hrComment` 始终保密）。
@@ -248,7 +258,7 @@ pnpm --dir frontend run build
 
 ## 六、日常更新升级与数据备份（零手动 SQL）
 
-本项目使用 **Flyway** 自动管理全部数据库迁移（位于 `app/src/main/resources/db/migration/`，当前已演进至 `V20261127__candidate_track.sql`，涵盖后台权限、投递闭环、双通道邮件、低打扰防作弊与实际粘贴文本 `interview_proctor_events.pasted_text`、在线笔试表、候选人前后端方向偏好 `applications.candidate_track`、自选定位与考前 AI 经验/特长 `applications.ai_experience` & `specialties`、简历修改重提次数以及定向邮箱面试邀请表 `recruitment_invitations`）。**本次批量简历图片识别邀请功能无新增数据库表结构变更，升级版本时无需手动执行任何 SQL 脚本**。
+本项目使用 **Flyway** 自动管理全部数据库迁移（位于 `app/src/main/resources/db/migration/`，涵盖后台权限、投递闭环、双通道邮件、低打扰防作弊与实际粘贴文本 `interview_proctor_events.pasted_text`、在线笔试表、候选人前后端方向偏好 `applications.candidate_track`、自选定位与考前 AI 经验/特长 `applications.ai_experience` & `specialties`、简历修改重提次数以及定向邮箱面试邀请表 `recruitment_invitations`）。投递设置及企微通知配置、待推送任务表也会随升级自动创建，**无需手动执行 SQL 脚本**。
 
 ### 标准升级步骤
 

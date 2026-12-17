@@ -24,11 +24,20 @@ export default function CareersPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-bold text-slate-900 dark:text-white sm:text-3xl">开放职位</h1>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h1 className="text-xl font-bold text-slate-900 dark:text-white sm:text-3xl">开放职位</h1>
+          {inviteOnly === false && (
+            <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-medium text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">
+              开放投递
+            </span>
+          )}
+        </div>
         <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-          {inviteOnly
-            ? '仅限受邀候选人投递。请使用收到邀请的邮箱验证后，投递对应岗位。'
-            : '所有开放职位均可直接投递，无需邀请。验证邮箱后即可提交简历。'}
+          {inviteOnly === null
+            ? '选择职位了解岗位要求，已投递的候选人可在「我的投递」查看进度。'
+            : inviteOnly
+              ? '仅限受邀候选人投递。请使用收到邀请的邮箱验证后，投递对应岗位。'
+              : '无需邀请，选择合适的职位并验证邮箱即可提交简历。投递后可在「我的投递」查看进度。'}
         </p>
       </div>
 

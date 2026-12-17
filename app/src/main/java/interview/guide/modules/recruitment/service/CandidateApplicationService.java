@@ -373,11 +373,14 @@ public class CandidateApplicationService {
     }
     InterviewScheduleEntity schedule = scheduleRepository.findByApplicationId(applicationId)
         .orElseThrow(() -> new BusinessException(ErrorCode.APPLICATION_STATUS_INVALID, "线下面试安排不存在"));
+    // 在投递单行锁内判断；HR 重新排期重置确认状态后，候选人可以再次发起改期。
+    boolean newRequest = !CONFIRM_RESCHEDULE.equals(schedule.getCandidateConfirmStatus());
+    String reason = note.trim();
     schedule.setCandidateConfirmStatus(CONFIRM_RESCHEDULE);
-    schedule.setCandidateNote(note.trim());
+    schedule.setCandidateNote(reason);
     schedule.setConfirmedAt(null);
     scheduleRepository.save(schedule);
-    stateMachine.log(application, OperatorType.CANDIDATE, candidateId, "候选人申请改期：" + note.trim());
+    stateMachine.recordReschedule(application, candidateId, reason, newRequest);
     log.info("候选人申请线下面试改期: applicationId={}", applicationId);
     JobPositionEntity job = jobPositionRepository.findById(application.getJobId()).orElse(null);
     return toDTO(application, job, toOffline(schedule));
