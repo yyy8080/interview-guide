@@ -6,8 +6,10 @@ import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  Globe2,
   ImagePlus,
   Loader2,
+  LockKeyhole,
   Mail,
   RefreshCw,
   RotateCw,
@@ -18,6 +20,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { candidateAuthApi } from '../../api/candidate';
 import { invitationApi } from '../../api/invitation';
 import { jobApi } from '../../api/job';
 import { getErrorMessage } from '../../api/request';
@@ -89,6 +92,10 @@ export default function InvitationListPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [mailWarning, setMailWarning] = useState<string | null>(null);
+  const [inviteOnly, setInviteOnly] = useState<boolean | null>(null);
+  const [policyRevision, setPolicyRevision] = useState(0);
+  const [policyBusy, setPolicyBusy] = useState(true);
+  const [policyError, setPolicyError] = useState<string | null>(null);
 
   // 发送邀请弹窗
   const [modalOpen, setModalOpen] = useState(false);
@@ -180,6 +187,40 @@ export default function InvitationListPage() {
   const showNotice = (msg: string) => {
     setNotice(msg);
     window.setTimeout(() => setNotice(null), 4000);
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    setPolicyBusy(true);
+    setPolicyError(null);
+    candidateAuthApi.getApplicationPolicy()
+      .then(policy => {
+        if (!cancelled) setInviteOnly(policy.inviteOnly);
+      })
+      .catch(err => {
+        if (cancelled) return;
+        setInviteOnly(null);
+        setPolicyError(`读取投递设置失败：${getErrorMessage(err)}，请刷新重试。`);
+      })
+      .finally(() => {
+        if (!cancelled) setPolicyBusy(false);
+      });
+    return () => { cancelled = true; };
+  }, [policyRevision]);
+
+  const toggleApplicationPolicy = async () => {
+    if (!canWrite || policyBusy || inviteOnly === null) return;
+    setPolicyBusy(true);
+    setPolicyError(null);
+    try {
+      const policy = await invitationApi.updateApplicationPolicy({ inviteOnly: !inviteOnly });
+      setInviteOnly(policy.inviteOnly);
+      showNotice(policy.inviteOnly ? '已恢复仅限受邀投递' : '已开放简历投递');
+    } catch (err) {
+      setPolicyError(`投递设置保存失败：${getErrorMessage(err)}`);
+    } finally {
+      setPolicyBusy(false);
+    }
   };
 
   const handleJobFilterChange = (val: string) => {
@@ -467,13 +508,17 @@ export default function InvitationListPage() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900 dark:text-white">面试邀请管理</h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            支持直接填写邮箱或批量上传简历图片自动识别姓名与邮箱发送邀请，实时查看候选人是否参加面试（非受邀邮箱不允许投递简历与进入面试）
+            填写邮箱或批量上传简历图片发送邀请，跟踪候选人的投递和面试进度。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => void loadData()}
+            disabled={policyBusy || loading}
+            onClick={() => {
+              void loadData();
+              setPolicyRevision(n => n + 1);
+            }}
             className="btn-secondary flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm"
           >
             <RefreshCw className="h-4 w-4" />
@@ -504,12 +549,52 @@ export default function InvitationListPage() {
         </div>
       </div>
 
+      <div className="dark-card flex items-center justify-between gap-4 p-4">
+        <div className="flex items-start gap-3">
+          <div className="hidden rounded-xl bg-primary-50 p-2.5 text-primary-600 sm:block dark:bg-primary-900/30 dark:text-primary-300">
+            {inviteOnly === false ? <Globe2 className="h-5 w-5" /> : <LockKeyhole className="h-5 w-5" />}
+          </div>
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">开放简历投递</h2>
+            <p id="application-policy-description" className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+              {inviteOnly === null
+                ? policyBusy && '正在读取投递设置…'
+                : inviteOnly
+                  ? '所有在招岗位仅接受受邀候选人的新投递。已投递的候选人可继续面试。'
+                  : '所有在招岗位均开放投递。候选人验证邮箱后即可提交简历，无需邀请。'}
+            </p>
+            {policyError && <p role="alert" className="mt-1 text-sm text-rose-600 dark:text-rose-400">{policyError}</p>}
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {policyBusy ? (
+            <Loader2 className="h-4 w-4 animate-spin text-slate-400" />
+          ) : inviteOnly !== null && (
+            <span className="text-xs text-slate-500 dark:text-slate-400">{inviteOnly ? '仅限受邀' : '已开放'}</span>
+          )}
+          <button
+            type="button"
+            role="switch"
+            aria-label="开放简历投递"
+            aria-describedby="application-policy-description"
+            aria-checked={inviteOnly === false}
+            disabled={!canWrite || policyBusy || inviteOnly === null}
+            onClick={toggleApplicationPolicy}
+            className={`flex h-6 w-11 items-center rounded-full p-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:cursor-not-allowed disabled:opacity-60 ${
+              inviteOnly === false ? 'bg-primary-500' : 'bg-slate-300 dark:bg-slate-600'
+            }`}
+          >
+            <span className={`h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${inviteOnly === false ? 'translate-x-5' : ''}`} />
+          </button>
+        </div>
+      </div>
+
       {/* 统计概览卡片 */}
       <div data-testid="invitation-stats" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="dark-card p-4">
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400">总邀请人数</div>
           <div className="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white">{stats?.total ?? 0}</div>
-          <div className="mt-1 text-xs text-slate-400">仅受邀邮箱可验证投递</div>
+          <div className="mt-1 text-xs text-slate-400">仅统计定向邀请记录</div>
         </div>
         <div className="dark-card p-4">
           <div className="text-xs font-medium text-emerald-600 dark:text-emerald-400">已参加面试</div>

@@ -795,14 +795,17 @@ export interface BatchResumeImageExtractResult {
   items: ResumeImageExtractItem[];
 }
 
-export interface CandidateJobInvitationStatus {
+export interface ApplicationPolicy {
   inviteOnly: boolean;
+}
+
+export interface CandidateJobInvitationStatus extends ApplicationPolicy {
   canApply: boolean;
   invited: boolean;
   expired: boolean;
   revoked: boolean;
   skipScreening: boolean;
   expiresAt: string | null;
-  message: string;
+  message: string | null;
 }
 

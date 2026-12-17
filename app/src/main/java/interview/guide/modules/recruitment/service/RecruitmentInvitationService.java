@@ -66,7 +66,7 @@ import org.springframework.transaction.annotation.Transactional;
  * <ul>
  *   <li>HR 后台直接填写邮箱发送岗位邀请邮件（直投候选人邮箱，支持批量、重发、撤销）</li>
  *   <li>汇总并实时展示每位受邀候选人是否已参加在线笔试/面试</li>
- *   <li>执行严格的受邀邮箱准入控制：非受邀邮箱不允许登录验证、不允许投递简历、不允许进入在线笔试与面试</li>
+ *   <li>按全局投递策略和岗位邀请校验登录、新投递与已有投递的访问权限</li>
  * </ul>
  */
 @Slf4j
@@ -91,6 +91,7 @@ public class RecruitmentInvitationService {
   private final MailOutboxService mailOutboxService;
   private final MailSettingsService mailSettingsService;
   private final RecruitmentProperties properties;
+  private final ApplicationPolicyService applicationPolicyService;
 
   record ParticipationResolution(boolean participated, InvitationParticipationStatus status, String detail) {
   }
@@ -303,45 +304,36 @@ public class RecruitmentInvitationService {
         screenRejected, expiredOrRevoked);
   }
 
-  // ========== 候选人受邀准入校验（非邀请邮箱禁止登录、投递、进入面试） ==========
+  // ========== 候选人准入校验 ==========
 
   /**
    * 候选人邮箱获取登录验证码或验证登录前校验：
-   * 开启受邀模式时，仅收到有效面试邀请的邮箱可登录进入门户。
+   * 邀请制下，已有投递的候选人仍可登录跟进，但不能据此投递其他岗位。
    */
   @Transactional(readOnly = true)
   public void assertCanAuthenticate(String normalizedEmail) {
-    if (!properties.isInviteOnly()) {
+    if (!applicationPolicyService.getPolicy().inviteOnly()) {
       return;
     }
     List<RecruitmentInvitationEntity> invitations =
         invitationRepository.findByEmailOrderByInvitedAtDesc(normalizedEmail);
-    if (invitations.isEmpty()) {
-      throw new BusinessException(ErrorCode.CANDIDATE_NOT_INVITED,
-          "该邮箱未收到面试邀请，非受邀邮箱不允许投递简历与参加面试");
-    }
     LocalDateTime now = LocalDateTime.now();
     List<RecruitmentInvitationEntity> activeInvites = invitations.stream()
         .filter(inv -> inv.getStatus() == InvitationRecordStatus.ACTIVE)
         .toList();
-    if (activeInvites.isEmpty()) {
-      throw new BusinessException(ErrorCode.CANDIDATE_NOT_INVITED,
-          "您的面试邀请已被撤销，当前邮箱无法投递简历或参加面试");
-    }
     boolean hasValidOrApplied = activeInvites.stream().anyMatch(inv ->
         inv.getApplicationId() != null
             || inv.getExpiresAt() == null
             || !inv.getExpiresAt().isBefore(now));
-    if (!hasValidOrApplied) {
-      // 兜底检查是否已有历史投递记录
-      boolean hasExistingApplication = candidateRepository.findByEmail(normalizedEmail)
-          .map(c -> !applicationRepository.findByCandidateIdOrderBySubmittedAtDesc(c.getId()).isEmpty())
-          .orElse(false);
-      if (!hasExistingApplication) {
-        throw new BusinessException(ErrorCode.CANDIDATE_NOT_INVITED,
-            "您的面试邀请已超过有效期，请联系招聘方重新发送邀请");
-      }
+    if (hasValidOrApplied || applicationRepository.hasAccessibleApplication(normalizedEmail)) {
+      return;
     }
+    if (invitations.isEmpty()) {
+      throw new BusinessException(ErrorCode.CANDIDATE_NOT_INVITED, "该邮箱未收到面试邀请，请使用受邀邮箱登录");
+    }
+    throw new BusinessException(ErrorCode.CANDIDATE_NOT_INVITED, activeInvites.isEmpty()
+        ? "您的面试邀请已被撤销，当前邮箱无法投递简历或参加面试"
+        : "您的面试邀请已超过有效期，请联系招聘方重新发送邀请");
   }
 
   /**
@@ -353,28 +345,17 @@ public class RecruitmentInvitationService {
   @Transactional(readOnly = true)
   public Optional<RecruitmentInvitationEntity> assertCanApplyAndGet(Long jobId, Long candidateId,
                                                                     boolean firstSubmit) {
-    CandidateEntity candidate = candidateRepository.findById(candidateId)
-        .orElseThrow(() -> new BusinessException(ErrorCode.CANDIDATE_UNAUTHORIZED));
-    Optional<RecruitmentInvitationEntity> found =
-        invitationRepository.findByJobIdAndEmail(jobId, candidate.getEmail());
-
-    if (!properties.isInviteOnly()) {
-      return found.filter(inv -> inv.getStatus() == InvitationRecordStatus.ACTIVE);
+    Optional<RecruitmentInvitationEntity> found = findInvitation(jobId, candidateId);
+    if (!firstSubmit) {
+      // 调用方已验证投递单归属和重提资格；切换全局模式不撤销既有投递。
+      assertNotRevoked(found);
+      return found.filter(inv -> !isExpired(inv));
     }
-
-    RecruitmentInvitationEntity invitation = found.orElseThrow(() ->
-        new BusinessException(ErrorCode.CANDIDATE_NOT_INVITED,
-            "当前邮箱未收到该岗位的面试邀请，非受邀邮箱不允许投递简历面试"));
-    if (invitation.getStatus() == InvitationRecordStatus.REVOKED) {
-      throw new BusinessException(ErrorCode.CANDIDATE_NOT_INVITED,
-          "该岗位的面试邀请已被撤销，当前邮箱不允许投递简历面试");
+    CandidateJobInvitationStatusDTO status = resolveJobStatus(found);
+    if (!status.canApply()) {
+      throw new BusinessException(ErrorCode.CANDIDATE_NOT_INVITED, status.message());
     }
-    if (firstSubmit && invitation.getExpiresAt() != null
-        && invitation.getExpiresAt().isBefore(LocalDateTime.now())) {
-      throw new BusinessException(ErrorCode.CANDIDATE_NOT_INVITED,
-          "该岗位的面试邀请已过期，请联系招聘方重新发送邀请");
-    }
-    return Optional.of(invitation);
+    return status.invited() ? found : Optional.empty();
   }
 
   /**
@@ -392,24 +373,16 @@ public class RecruitmentInvitationService {
         }));
   }
 
-  /**
-   * 候选人进入在线笔试或在线文字/语音面试前校验受邀资格：
-   * 仅收到本岗位有效（未撤销）邀请的邮箱允许进入面试。
-   */
+  /** 已有投递可继续笔试和面试，但 HR 明确撤销该岗位邀请后不可继续。 */
   @Transactional(readOnly = true)
   public void assertCanAccessInterview(ApplicationEntity application) {
-    if (!properties.isInviteOnly()) {
-      return;
-    }
-    CandidateEntity candidate = candidateRepository.findById(application.getCandidateId())
-        .orElseThrow(() -> new BusinessException(ErrorCode.CANDIDATE_UNAUTHORIZED));
-    RecruitmentInvitationEntity invitation = invitationRepository
-        .findByJobIdAndEmail(application.getJobId(), candidate.getEmail())
-        .orElseThrow(() -> new BusinessException(ErrorCode.CANDIDATE_NOT_INVITED,
-            "仅受邀邮箱允许进入在线面试，当前邮箱未收到本岗位面试邀请"));
-    if (invitation.getStatus() == InvitationRecordStatus.REVOKED) {
+    assertNotRevoked(findInvitation(application.getJobId(), application.getCandidateId()));
+  }
+
+  private void assertNotRevoked(Optional<RecruitmentInvitationEntity> found) {
+    if (found.filter(inv -> inv.getStatus() == InvitationRecordStatus.REVOKED).isPresent()) {
       throw new BusinessException(ErrorCode.CANDIDATE_NOT_INVITED,
-          "您的面试邀请已被撤销，无法进入在线面试");
+          "本岗位的邀请已撤销，无法继续投递或参加面试");
     }
   }
 
@@ -419,7 +392,7 @@ public class RecruitmentInvitationService {
   @Transactional(readOnly = true)
   public boolean canAccessInterviewQuietly(ApplicationEntity application) {
     try {
-      assertCanAccessInterview(application);
+      assertNotRevoked(findInvitation(application.getJobId(), application.getCandidateId()));
       return true;
     } catch (BusinessException e) {
       return false;
@@ -431,40 +404,40 @@ public class RecruitmentInvitationService {
    */
   @Transactional(readOnly = true)
   public CandidateJobInvitationStatusDTO checkCandidateJobStatus(Long jobId, Long candidateId) {
+    return resolveJobStatus(findInvitation(jobId, candidateId));
+  }
+
+  private Optional<RecruitmentInvitationEntity> findInvitation(Long jobId, Long candidateId) {
     CandidateEntity candidate = candidateRepository.findById(candidateId)
         .orElseThrow(() -> new BusinessException(ErrorCode.CANDIDATE_UNAUTHORIZED));
-    Optional<RecruitmentInvitationEntity> found =
-        invitationRepository.findByJobIdAndEmail(jobId, candidate.getEmail());
+    return invitationRepository.findByJobIdAndEmail(jobId, candidate.getEmail());
+  }
 
-    if (!properties.isInviteOnly()) {
-      boolean invited = found.filter(inv -> inv.getStatus() == InvitationRecordStatus.ACTIVE).isPresent();
-      boolean skip = found.filter(inv -> inv.getStatus() == InvitationRecordStatus.ACTIVE)
-          .map(RecruitmentInvitationEntity::isSkipScreening).orElse(false);
-      return new CandidateJobInvitationStatusDTO(false, true, invited, false, false, skip,
-          found.map(RecruitmentInvitationEntity::getExpiresAt).orElse(null), null);
-    }
-
+  /** 岗位页和首次投递共用同一规则，开放投递不授予免初筛资格。 */
+  private CandidateJobInvitationStatusDTO resolveJobStatus(Optional<RecruitmentInvitationEntity> found) {
+    boolean inviteOnly = applicationPolicyService.getPolicy().inviteOnly();
     if (found.isEmpty()) {
-      return new CandidateJobInvitationStatusDTO(true, false, false, false, false, false, null,
-          "当前邮箱（" + candidate.getEmail() + "）未收到本岗位的面试邀请，非受邀邮箱不允许投递简历与参加面试。");
+      return new CandidateJobInvitationStatusDTO(inviteOnly, !inviteOnly, false, false, false, false, null,
+          inviteOnly ? "当前邮箱未收到本岗位的面试邀请，请使用收到邀请的邮箱投递。" : null);
     }
     RecruitmentInvitationEntity inv = found.get();
     if (inv.getStatus() == InvitationRecordStatus.REVOKED) {
-      return new CandidateJobInvitationStatusDTO(true, false, false, false, true, false, inv.getExpiresAt(),
+      return new CandidateJobInvitationStatusDTO(inviteOnly, false, false, false, true, false, inv.getExpiresAt(),
           "当前邮箱在本岗位的面试邀请已被撤销，无法投递简历或进入面试。");
     }
-    boolean expired = inv.getApplicationId() == null
-        && inv.getExpiresAt() != null
-        && inv.getExpiresAt().isBefore(LocalDateTime.now());
-    if (expired) {
-      return new CandidateJobInvitationStatusDTO(true, false, true, true, false, inv.isSkipScreening(),
-          inv.getExpiresAt(), "您的本岗位面试邀请已超过有效期，请联系招聘方重新发送邀请。");
+    if (isExpired(inv)) {
+      return new CandidateJobInvitationStatusDTO(inviteOnly, !inviteOnly, false, true, false, false,
+          inv.getExpiresAt(), inviteOnly ? "您的本岗位面试邀请已超过有效期，请联系招聘方重新发送邀请。" : null);
     }
-    return new CandidateJobInvitationStatusDTO(true, true, true, false, false, inv.isSkipScreening(),
+    return new CandidateJobInvitationStatusDTO(inviteOnly, true, true, false, false, inv.isSkipScreening(),
         inv.getExpiresAt(), "您的邮箱已获本岗位面试邀请，请按要求如实提交简历。");
   }
 
   // ========== 内部辅助方法 ==========
+
+  private static boolean isExpired(RecruitmentInvitationEntity invitation) {
+    return invitation.getExpiresAt() != null && invitation.getExpiresAt().isBefore(LocalDateTime.now());
+  }
 
   private void linkExistingApplicationIfPresent(RecruitmentInvitationEntity entity, Long jobId, String email) {
     if (entity.getApplicationId() != null) {

@@ -36,11 +36,14 @@ import interview.guide.modules.recruitment.model.InvitationParticipationStatus;
 import interview.guide.modules.recruitment.model.InvitationRecordStatus;
 import interview.guide.modules.recruitment.model.InvitationStatsDTO;
 import interview.guide.modules.recruitment.model.RecruitmentInvitationEntity;
+import interview.guide.modules.recruitment.model.RecruitmentSettingsEntity;
+import interview.guide.modules.recruitment.model.UpdateApplicationPolicyRequest;
 import interview.guide.modules.recruitment.model.WrittenTestEntity;
 import interview.guide.modules.recruitment.model.WrittenTestStatus;
 import interview.guide.modules.recruitment.repository.ApplicationRepository;
 import interview.guide.modules.recruitment.repository.CandidateRepository;
 import interview.guide.modules.recruitment.repository.RecruitmentInvitationRepository;
+import interview.guide.modules.recruitment.repository.RecruitmentSettingsRepository;
 import interview.guide.modules.recruitment.repository.WrittenTestRepository;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -86,16 +89,21 @@ class RecruitmentInvitationServiceTest {
   @Mock
   private MailSettingsService mailSettingsService;
 
+  @Mock
+  private RecruitmentSettingsRepository settingsRepository;
+
   private RecruitmentProperties properties;
+  private ApplicationPolicyService policyService;
   private RecruitmentInvitationService service;
 
   @BeforeEach
   void setUp() {
     properties = new RecruitmentProperties();
+    policyService = new ApplicationPolicyService(settingsRepository, properties);
     service = new RecruitmentInvitationService(
         invitationRepository, jobPositionRepository, candidateRepository,
         applicationRepository, writtenTestRepository, emailLogRepository,
-        adminUserRepository, mailOutboxService, mailSettingsService, properties);
+        adminUserRepository, mailOutboxService, mailSettingsService, properties, policyService);
   }
 
   private JobPositionEntity openJob(Long id) {
@@ -171,6 +179,86 @@ class RecruitmentInvitationServiceTest {
     assertThat(aliceVars.get("inviteUrl"))
         .isEqualTo("https://jobs.example.com/careers/login?email=alice%40example.com&redirect=%2Fcareers%2F9");
     assertThat(aliceVars.get("hrNote")).contains("请在周五前完成作答");
+  }
+
+  @Test
+  @DisplayName("未保存时沿用环境配置，后台保存后覆盖配置并记录操作人")
+  void persistedPolicyOverridesDeploymentDefault() {
+    RecruitmentSettingsEntity settings = new RecruitmentSettingsEntity();
+    when(settingsRepository.findById(RecruitmentSettingsEntity.SINGLETON_ID)).thenReturn(Optional.of(settings));
+    assertThat(policyService.getPolicy().inviteOnly()).isTrue();
+    properties.setInviteOnly(false);
+    assertThat(policyService.getPolicy().inviteOnly()).isFalse();
+
+    assertThat(policyService.update(new UpdateApplicationPolicyRequest(true), 7L).inviteOnly()).isTrue();
+    verify(settingsRepository).save(settings);
+    assertThat(settings.getUpdatedBy()).isEqualTo(7L);
+    assertThat(new ApplicationPolicyService(settingsRepository, properties).getPolicy().inviteOnly()).isTrue();
+  }
+
+  @Test
+  @DisplayName("开放时未受邀邮箱可登录和投递；恢复邀请制后仅可继续已有投递")
+  void openApplicationsSurviveSwitchBackToInviteOnly() {
+    RecruitmentSettingsEntity settings = new RecruitmentSettingsEntity();
+    when(settingsRepository.findById(RecruitmentSettingsEntity.SINGLETON_ID)).thenReturn(Optional.of(settings));
+    CandidateEntity candidate = new CandidateEntity();
+    candidate.setId(50L);
+    candidate.setEmail("open@example.com");
+    when(candidateRepository.findById(50L)).thenReturn(Optional.of(candidate));
+
+    policyService.update(new UpdateApplicationPolicyRequest(false), 7L);
+    service.assertCanAuthenticate(candidate.getEmail());
+    CandidateJobInvitationStatusDTO open = service.checkCandidateJobStatus(9L, 50L);
+    assertThat(open.inviteOnly()).isFalse();
+    assertThat(open.canApply()).isTrue();
+    assertThat(open.invited()).isFalse();
+    assertThat(open.skipScreening()).isFalse();
+    assertThat(service.assertCanApplyAndGet(9L, 50L, true)).isEmpty();
+
+    policyService.update(new UpdateApplicationPolicyRequest(true), 7L);
+    when(applicationRepository.hasAccessibleApplication(candidate.getEmail())).thenReturn(true);
+    service.assertCanAuthenticate(candidate.getEmail());
+    assertThat(service.assertCanApplyAndGet(9L, 50L, false)).isEmpty();
+    ApplicationEntity application = app(1L, 9L, ApplicationStatus.INTERVIEWING, InterviewMode.TEXT, null);
+    application.setCandidateId(50L);
+    service.assertCanAccessInterview(application);
+    assertThat(service.canAccessInterviewQuietly(application)).isTrue();
+    assertThat(service.checkCandidateJobStatus(88L, 50L).canApply()).isFalse();
+    assertThatThrownBy(() -> service.assertCanApplyAndGet(88L, 50L, true))
+        .isInstanceOf(BusinessException.class);
+    assertThatThrownBy(() -> service.assertCanAuthenticate("new@example.com"))
+        .isInstanceOf(BusinessException.class);
+  }
+
+  @Test
+  @DisplayName("开放投递只保留有效邀请的免筛权益，过期按普通投递处理，撤销后仍拦截")
+  void openApplicationsRespectInvitationValidity() {
+    properties.setInviteOnly(false);
+    CandidateEntity candidate = new CandidateEntity();
+    candidate.setEmail("invited@example.com");
+    when(candidateRepository.findById(50L)).thenReturn(Optional.of(candidate));
+    RecruitmentInvitationEntity invitation = invite(1L, 9L, candidate.getEmail(),
+        InvitationRecordStatus.ACTIVE, LocalDateTime.now().plusDays(1), null);
+    invitation.setSkipScreening(true);
+    when(invitationRepository.findByJobIdAndEmail(9L, candidate.getEmail())).thenReturn(Optional.of(invitation));
+    assertThat(service.checkCandidateJobStatus(9L, 50L).skipScreening()).isTrue();
+    assertThat(service.assertCanApplyAndGet(9L, 50L, true)).contains(invitation);
+
+    invitation.setExpiresAt(LocalDateTime.now().minusDays(1));
+    assertThat(service.checkCandidateJobStatus(9L, 50L).skipScreening()).isFalse();
+    assertThat(service.assertCanApplyAndGet(9L, 50L, true)).isEmpty();
+    assertThat(service.assertCanApplyAndGet(9L, 50L, false)).isEmpty();
+    properties.setInviteOnly(true);
+    assertThat(service.checkCandidateJobStatus(9L, 50L).canApply()).isFalse();
+    assertThatThrownBy(() -> service.assertCanApplyAndGet(9L, 50L, true))
+        .isInstanceOf(BusinessException.class);
+    properties.setInviteOnly(false);
+    invitation.setStatus(InvitationRecordStatus.REVOKED);
+    assertThat(service.checkCandidateJobStatus(9L, 50L).canApply()).isFalse();
+    assertThatThrownBy(() -> service.assertCanApplyAndGet(9L, 50L, true))
+        .isInstanceOf(BusinessException.class);
+    assertThatThrownBy(() -> service.assertCanApplyAndGet(9L, 50L, false))
+        .isInstanceOf(BusinessException.class);
   }
 
   @Test

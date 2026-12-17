@@ -17,6 +17,7 @@ const JOB_SUMMARY = {
 };
 
 async function mockPublicJobs(page: Page) {
+  await page.route('**/api/public/candidate-auth/application-policy', route => ok(route, { inviteOnly: true }));
   await page.route('**/api/public/jobs', route => ok(route, [JOB_SUMMARY]));
   await page.route('**/api/public/jobs/9', route =>
     ok(route, {

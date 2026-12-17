@@ -1,10 +1,24 @@
-import { expect, test, type Route } from '@playwright/test';
-import { seedAdminAuth } from './helpers/auth';
+import { expect, test, type Page, type Route } from '@playwright/test';
+import { E2E_ADMIN_TOKEN, seedAdminAuth } from './helpers/auth';
 
 const ok = (route: Route, data: unknown) =>
   route.fulfill({ json: { code: 200, message: 'success', data } });
 
+const policyUrl = '**/api/public/candidate-auth/application-policy';
+
+async function mockEmptyInvitations(page: Page) {
+  await page.route('**/api/admin/jobs', route => ok(route, []));
+  await page.route('**/api/admin/invitations?*', route =>
+    ok(route, { items: [], total: 0, page: 1, size: 20 }));
+  await page.route('**/api/admin/invitations/stats*', route =>
+    ok(route, { total: 0, participated: 0, pendingInterview: 0, notApplied: 0, screenRejected: 0, expiredOrRevoked: 0 }));
+}
+
 test.describe('企业招聘全流程（候选人门户 + HR 后台审核与邮件配置）', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route(policyUrl, route => ok(route, { inviteOnly: true }));
+  });
+
   test('候选人浏览岗位、邮箱验证码登录、上传简历、自选形式完成在线面试并确认线下面试', async ({ page }) => {
     let stage: 'SCREENING' | 'INTERVIEW_PENDING' | 'UNDER_REVIEW' | 'OFFLINE_INVITED' | 'OFFLINE_CONFIRMED' =
       'SCREENING';
@@ -217,7 +231,7 @@ test.describe('企业招聘全流程（候选人门户 + HR 后台审核与邮�
     // 2. 未登录提示受邀邮箱验证 → 完成 OTP 登录并跳回岗位页
     await page.getByRole('link', { name: '验证受邀邮箱并投递' }).click();
     await expect(page.getByRole('heading', { name: '候选人受邀邮箱验证' })).toBeVisible();
-    await expect(page.getByTestId('invite-only-login-tip')).toContainText('非受邀邮箱不允许投递简历与参加面试');
+    await expect(page.getByTestId('invite-only-login-tip')).toContainText('仅受邀邮箱可投递新岗位');
     await page.getByPlaceholder('name@example.com').fill('candidate@example.com');
     await page.getByRole('button', { name: '获取验证码' }).click();
     await expect(page.getByText('验证码已发送至您的邮箱')).toBeVisible();
@@ -1021,6 +1035,94 @@ test.describe('企业招聘全流程（候选人门户 + HR 后台审核与邮�
     await expect(page.getByTestId('my-app-level-701')).toContainText('定位：初级');
     await expect(page.getByText('简历筛选中', { exact: true })).toBeVisible();
     await expect(page.getByTestId('screening-feedback-701')).toHaveCount(0);
+  });
+
+  test('HR 开放简历投递后未受邀邮箱可验证并进入投递表单，关闭后恢复邀请限制', async ({ page }) => {
+    await seedAdminAuth(page, 'HR');
+    await mockEmptyInvitations(page);
+    let inviteOnly = true;
+    await page.route(policyUrl, route => {
+      expect(route.request().headers().authorization).toBeUndefined();
+      return ok(route, { inviteOnly });
+    });
+    await page.route('**/api/admin/invitations/application-policy', route => {
+      const req = route.request();
+      expect(req.method()).toBe('PUT');
+      expect(req.headers().authorization).toBe(`Bearer ${E2E_ADMIN_TOKEN}`);
+      expect(req.postDataJSON()).toEqual({ inviteOnly: !inviteOnly });
+      inviteOnly = !inviteOnly;
+      return ok(route, { inviteOnly });
+    });
+
+    const job = {
+      id: 88, title: '数据研发工程师', employmentType: 'FULL_TIME', interviewMode: 'TEXT',
+      jdText: '数据平台研发', difficulty: 'mid', questionCount: 5,
+    };
+    await page.route('**/api/public/jobs', route => ok(route, [job]));
+    await page.route('**/api/public/jobs/88', route => ok(route, job));
+    await page.route('**/api/public/candidate-auth/send-code', route => ok(route, null));
+    await page.route('**/api/public/candidate-auth/verify', route =>
+      ok(route, {
+        token: 'open-candidate', expiresAt: '2099-12-31T23:59:59Z',
+        candidate: { id: 88, email: 'open@example.com', name: null, phone: null },
+      }));
+    await page.route('**/api/candidate/jobs/88/invitation', route =>
+      ok(route, {
+        inviteOnly, canApply: !inviteOnly, invited: false, expired: false,
+        revoked: false, skipScreening: false, expiresAt: null, message: null,
+      }));
+
+    await page.goto('/admin/invitations');
+    const toggle = page.getByRole('switch', { name: '开放简历投递' });
+    await expect(toggle).toHaveAttribute('aria-checked', 'false');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+
+    await page.goto('/careers');
+    await expect(page.getByText(/无需邀请/)).toBeVisible();
+    await page.getByText(job.title).click();
+    await page.getByRole('link', { name: '验证邮箱并投递' }).click();
+    await expect(page.getByRole('heading', { name: '候选人邮箱验证' })).toBeVisible();
+    await expect(page.getByTestId('invite-only-login-tip')).toHaveCount(0);
+    await page.getByPlaceholder('name@example.com').fill('open@example.com');
+    await page.getByRole('button', { name: '获取验证码' }).click();
+    await expect(page.getByText('验证码已发送至您的邮箱')).toBeVisible();
+    await page.getByPlaceholder('请输入验证码').fill('886622');
+    await page.getByRole('button', { name: '验证并继续' }).click();
+    await expect(page.getByText('当前验证邮箱：open@example.com')).toBeVisible();
+    await expect(page.getByText('已获本岗位面试邀请')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '提交简历' })).toBeVisible();
+
+    await page.goto('/admin/invitations');
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-checked', 'false');
+    await page.goto('/careers/88');
+    await expect(page.getByTestId('not-invited-banner')).toBeVisible();
+    await expect(page.getByRole('button', { name: '提交简历' })).toHaveCount(0);
+  });
+
+  test('只读面试官不能切换开放简历投递', async ({ page }) => {
+    await seedAdminAuth(page, 'INTERVIEWER');
+    await mockEmptyInvitations(page);
+    await page.route(policyUrl, route => ok(route, { inviteOnly: false }));
+    await page.goto('/admin/invitations');
+    const toggle = page.getByRole('switch', { name: '开放简历投递' });
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await expect(toggle).toBeDisabled();
+  });
+
+  test('管理员开启开放简历投递失败时保留原设置并可重试', async ({ page }) => {
+    await seedAdminAuth(page);
+    await mockEmptyInvitations(page);
+    await page.route('**/api/admin/invitations/application-policy', route =>
+      route.fulfill({ json: { code: 500, message: '保存失败，请稍后重试' } }));
+    await page.goto('/admin/invitations');
+    const toggle = page.getByRole('switch', { name: '开放简历投递' });
+    await toggle.click();
+    await expect(page.getByRole('alert')).toContainText('保存失败，请稍后重试');
+    await expect(toggle).toHaveAttribute('aria-checked', 'false');
+    await expect(toggle).toBeEnabled();
   });
 
   test('HR 后台填写邮箱直接发送面试邀请并实时追踪参面状态，非受邀邮箱禁止登录与投递面试', async ({ page }) => {

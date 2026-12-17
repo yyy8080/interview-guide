@@ -76,7 +76,7 @@ public enum EmailTemplateCode {
           {candidateGreeting}：
 
           诚邀您参加 {companyName}「{jobTitle}」岗位的简历投递与在线面试考核。
-          本次面试仅对受邀邮箱（{candidateEmail}）开放，非受邀邮箱无法投递简历或进入面试。
+          请使用受邀邮箱（{candidateEmail}）完成验证，以便关联本次邀请。
 
           请在 {expireAt} 前点击专属链接完成邮箱验证、投递简历并参加在线面试：
           {inviteUrl}

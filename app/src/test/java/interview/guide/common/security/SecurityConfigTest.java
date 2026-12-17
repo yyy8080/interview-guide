@@ -91,6 +91,24 @@ class SecurityConfigTest {
   }
 
   @Test
+  @DisplayName("投递策略允许匿名读取，但仅管理员与 HR 可修改")
+  void applicationPolicyPermissions() throws Exception {
+    String path = "/api/admin/invitations/application-policy";
+    mockMvc.perform(get("/api/public/candidate-auth/application-policy"))
+        .andExpect(status().isOk());
+    mockMvc.perform(put(path)).andExpect(status().isUnauthorized());
+    mockMvc.perform(put(path).header(HttpHeaders.AUTHORIZATION,
+            "Bearer " + issueForRole(3L, "interviewer", AdminRole.INTERVIEWER)))
+        .andExpect(status().isForbidden());
+    mockMvc.perform(put(path).header(HttpHeaders.AUTHORIZATION,
+            "Bearer " + issueForRole(2L, "hr", AdminRole.HR)))
+        .andExpect(status().isOk());
+    mockMvc.perform(put(path).header(HttpHeaders.AUTHORIZATION,
+            "Bearer " + issueForRole(1L, "admin", AdminRole.ADMIN)))
+        .andExpect(status().isOk());
+  }
+
+  @Test
   @DisplayName("未登录或使用候选人令牌访问后台接口返回 401")
   void rejectsUnauthenticatedAndCandidateTokensOnAdminEndpoints() throws Exception {
     mockMvc.perform(get("/api/admin/applications"))
@@ -201,7 +219,7 @@ class SecurityConfigTest {
   @RestController
   static class ProbeController {
 
-    @GetMapping("/api/public/jobs")
+    @GetMapping({"/api/public/jobs", "/api/public/candidate-auth/application-policy"})
     String publicJobs() {
       return "ok";
     }
@@ -216,8 +234,8 @@ class SecurityConfigTest {
       return "ok";
     }
 
-    @PutMapping("/api/admin/auth/password")
-    String changePassword() {
+    @PutMapping({"/api/admin/auth/password", "/api/admin/invitations/application-policy"})
+    String updateSettings() {
       return "ok";
     }
 

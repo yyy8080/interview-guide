@@ -6,8 +6,10 @@ import { getErrorMessage } from '../../api/request';
 import { ROUTES } from '../../constants/routes';
 import { formatDateTime } from '../../utils/date';
 import { EMPLOYMENT_TYPE_LABELS, INTERVIEW_MODE_LABELS, type PublicJob } from '../../types/job';
+import { usePublicInviteOnly } from './usePublicInviteOnly';
 
 export default function CareersPage() {
+  const inviteOnly = usePublicInviteOnly();
   const [jobs, setJobs] = useState<PublicJob[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -24,7 +26,9 @@ export default function CareersPage() {
       <div>
         <h1 className="text-xl font-bold text-slate-900 dark:text-white sm:text-3xl">开放职位</h1>
         <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-          实行受邀面试制：收到面试邀请邮件的候选人可验证受邀邮箱投递对应岗位简历并完成在线 AI 面试（非受邀邮箱不允许投递简历与参加面试）
+          {inviteOnly
+            ? '仅限受邀候选人投递。请使用收到邀请的邮箱验证后，投递对应岗位。'
+            : '所有开放职位均可直接投递，无需邀请。验证邮箱后即可提交简历。'}
         </p>
       </div>
 

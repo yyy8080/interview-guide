@@ -3,12 +3,15 @@ package interview.guide.modules.recruitment.controller;
 import interview.guide.common.result.PageResult;
 import interview.guide.common.result.Result;
 import interview.guide.common.security.CurrentAdmin;
+import interview.guide.modules.recruitment.model.ApplicationPolicyDTO;
 import interview.guide.modules.recruitment.model.BatchInvitationResultDTO;
 import interview.guide.modules.recruitment.model.BatchResumeImageExtractDTO;
 import interview.guide.modules.recruitment.model.CreateInvitationsRequest;
 import interview.guide.modules.recruitment.model.InvitationListItemDTO;
 import interview.guide.modules.recruitment.model.InvitationParticipationFilter;
 import interview.guide.modules.recruitment.model.InvitationStatsDTO;
+import interview.guide.modules.recruitment.model.UpdateApplicationPolicyRequest;
+import interview.guide.modules.recruitment.service.ApplicationPolicyService;
 import interview.guide.modules.recruitment.service.RecruitmentInvitationService;
 import interview.guide.modules.recruitment.service.ResumeImageExtractService;
 import jakarta.validation.Valid;
@@ -18,6 +21,7 @@ import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -34,6 +38,13 @@ public class AdminInvitationController {
 
   private final RecruitmentInvitationService invitationService;
   private final ResumeImageExtractService resumeImageExtractService;
+  private final ApplicationPolicyService applicationPolicyService;
+
+  @PutMapping("/application-policy")
+  public Result<ApplicationPolicyDTO> updateApplicationPolicy(
+      @Valid @RequestBody UpdateApplicationPolicyRequest request) {
+    return Result.success(applicationPolicyService.update(request, CurrentAdmin.id()));
+  }
 
   @GetMapping
   public Result<PageResult<InvitationListItemDTO>> list(

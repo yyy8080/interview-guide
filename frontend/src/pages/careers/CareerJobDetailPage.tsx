@@ -31,6 +31,7 @@ import {
 } from '../../types/recruitment';
 import CandidateLevelSelector from '../../components/CandidateLevelSelector';
 import CandidateTrackSelector from '../../components/CandidateTrackSelector';
+import { usePublicInviteOnly } from './usePublicInviteOnly';
 
 export default function CareerJobDetailPage() {
   const { jobId } = useParams<{ jobId: string }>();
@@ -42,6 +43,10 @@ export default function CareerJobDetailPage() {
 
   const [candidate, setCandidate] = useState<CandidateProfile | null>(getStoredCandidate);
   const [invStatus, setInvStatus] = useState<CandidateJobInvitationStatus | null>(null);
+  const [invError, setInvError] = useState<string | null>(null);
+  const [invRetry, setInvRetry] = useState(0);
+  const publicInviteOnly = usePublicInviteOnly(!candidate);
+  const inviteOnly = candidate ? invStatus?.inviteOnly ?? true : publicInviteOnly;
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [candidateLevel, setCandidateLevel] = useState<JobDifficulty>('mid');
@@ -87,10 +92,9 @@ export default function CareerJobDetailPage() {
   }, [jobId]);
 
   useEffect(() => {
-    if (!candidate || !job) {
-      setInvStatus(null);
-      return;
-    }
+    setInvStatus(null);
+    setInvError(null);
+    if (!candidate || !job) return;
     let cancelled = false;
     candidateApi
       .getJobInvitation(job.id)
@@ -99,23 +103,20 @@ export default function CareerJobDetailPage() {
           setInvStatus(res);
         }
       })
-      .catch(() => {
+      .catch(err => {
         if (!cancelled) {
-          setInvStatus(null);
+          setInvError(getErrorMessage(err));
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [candidate, job]);
+  }, [candidate, job, invRetry]);
 
   const handleApply = (e: React.FormEvent) => {
     e.preventDefault();
     if (!job) return;
-    if (invStatus && !invStatus.canApply) {
-      setApplyError(invStatus.message || '非受邀邮箱不允许投递简历与参加面试');
-      return;
-    }
+    if (!invStatus?.canApply) return;
     if (!name.trim()) {
       setApplyError('请填写真实姓名');
       return;
@@ -246,7 +247,9 @@ export default function CareerJobDetailPage() {
           应聘流程说明
         </h2>
         <ol className="list-decimal space-y-1 pl-5 text-sm text-slate-600 dark:text-slate-300">
-          <li>通过受邀邮箱完成验证（非受邀邮箱不允许投递简历与进入面试），选择技术方向偏好（偏向前端 / 偏向后端）与应聘定位并上传真实简历</li>
+          <li>
+            {inviteOnly ? '验证收到本岗位邀请的邮箱' : '验证个人邮箱'}，选择技术方向偏好（偏向前端 / 偏向后端）与应聘定位并上传真实简历
+          </li>
           <li>
             后续简历初筛与在线 AI 出题（{INTERVIEW_MODE_LABELS[job.interviewMode]}，约 {job.questionCount} 题
             {job.timeLimitMinutes ? `，限时 ${job.timeLimitMinutes} 分钟` : ''}）全程按您投递时所选方向进行，答题时无需额外再选方向（答题时禁止搜题，后台会有提交审查）
@@ -264,10 +267,12 @@ export default function CareerJobDetailPage() {
           <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl bg-slate-50 p-3.5 sm:p-4 dark:bg-slate-800/60">
             <div className="space-y-1">
               <p className="text-sm text-slate-700 dark:text-slate-200">
-                本岗位实行受邀面试制：请先使用收到面试邀请邮件的邮箱完成验证后投递简历
+                {inviteOnly
+                  ? '本岗位仅限受邀候选人投递。请先验证收到面试邀请的邮箱。'
+                  : '本岗位开放投递，无需邀请。请先验证邮箱，再提交简历。'}
               </p>
               <p className="text-xs text-amber-700 dark:text-amber-300">
-                提示：非邀请邮箱不允许投递简历面试；提交简历仅有两次机会且不允许造假，否则会直接不通过。
+                提示：提交简历仅有两次机会且不允许造假，否则会直接不通过。
               </p>
             </div>
             <Link
@@ -275,23 +280,35 @@ export default function CareerJobDetailPage() {
               className="btn-primary flex w-full items-center justify-center gap-2 rounded-xl px-6 py-3 text-sm sm:w-auto sm:py-2.5"
             >
               <Send className="h-4 w-4" />
-              验证受邀邮箱并投递
+              {inviteOnly ? '验证受邀邮箱并投递' : '验证邮箱并投递'}
             </Link>
           </div>
-        ) : invStatus && !invStatus.canApply ? (
+        ) : invError ? (
+          <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-red-600 dark:text-red-400">
+            无法确认投递资格：{invError}
+            <button type="button" className="btn-secondary rounded-xl px-4 py-2" onClick={() => setInvRetry(n => n + 1)}>
+              重试
+            </button>
+          </div>
+        ) : !invStatus ? (
+          <div role="status" className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            正在确认投递资格…
+          </div>
+        ) : !invStatus.canApply ? (
           <div
             data-testid="not-invited-banner"
             className="space-y-2 rounded-xl border border-rose-200 bg-rose-50/70 p-5 text-sm text-rose-800 dark:border-rose-800/60 dark:bg-rose-900/20 dark:text-rose-200"
           >
             <div className="flex items-center gap-2 font-semibold">
               <ShieldAlert className="h-5 w-5 shrink-0 text-rose-600 dark:text-rose-400" />
-              非受邀邮箱不允许投递简历与参加面试
+              {invStatus.revoked ? '本岗位的面试邀请已撤销' : invStatus.expired ? '本岗位的面试邀请已过期' : '该邮箱未获本岗位的投递邀请'}
             </div>
             <p className="leading-relaxed">
-              {invStatus.message || '当前邮箱未收到本岗位的面试邀请，面试只允许受邀邮箱进入，非邀请的邮箱不允许投递简历面试。'}
+              {invStatus.message || '当前邮箱暂不能投递此岗位，请联系招聘方。'}
             </p>
             <p className="text-xs opacity-80">
-              当前验证邮箱：{candidate.email}。如您的其他邮箱收到了 HR 面试邀请，请退出后切换受邀邮箱登录。
+              当前验证邮箱：{candidate.email}。{inviteOnly && '如您的其他邮箱收到了 HR 面试邀请，请退出后切换受邀邮箱登录。'}
             </p>
           </div>
         ) : (
@@ -305,7 +322,7 @@ export default function CareerJobDetailPage() {
             <div className="flex flex-wrap items-center gap-2 text-xs text-emerald-700 dark:text-emerald-400">
               <CheckCircle2 className="h-4 w-4" />
               <span>当前验证邮箱：{candidate.email}</span>
-              {invStatus?.invited && (
+              {invStatus.invited && (
                 <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 font-medium text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">
                   已获本岗位面试邀请{invStatus.skipScreening ? ' · 免初筛直通面试' : ''}
                 </span>

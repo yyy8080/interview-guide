@@ -1,5 +1,6 @@
 import request from './request';
 import type {
+  ApplicationPolicy,
   BatchInvitationResult,
   BatchResumeImageExtractResult,
   CreateInvitationsRequest,
@@ -18,6 +19,10 @@ export interface InvitationListParams {
 }
 
 export const invitationApi = {
+  updateApplicationPolicy(policy: ApplicationPolicy): Promise<ApplicationPolicy> {
+    return request.put('/api/admin/invitations/application-policy', policy);
+  },
+
   list(params: InvitationListParams = {}): Promise<PageResult<InvitationListItem>> {
     const query = new URLSearchParams();
     if (params.jobId !== undefined) {

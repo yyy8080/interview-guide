@@ -23,6 +23,17 @@ public interface ApplicationRepository extends JpaRepository<ApplicationEntity, 
 
   boolean existsByJobIdAndCandidateId(Long jobId, Long candidateId);
 
+  /** 切回邀请制后，仍允许已有投递的候选人登录；已撤销邀请的岗位不提供登录资格。 */
+  @Query("""
+      SELECT COUNT(a) > 0 FROM ApplicationEntity a, CandidateEntity c
+      WHERE a.candidateId = c.id AND c.email = :email
+        AND NOT EXISTS (
+          SELECT 1 FROM RecruitmentInvitationEntity i
+          WHERE i.jobId = a.jobId AND i.email = c.email AND i.status = REVOKED
+        )
+      """)
+  boolean hasAccessibleApplication(@Param("email") String email);
+
   Optional<ApplicationEntity> findByJobIdAndCandidateId(Long jobId, Long candidateId);
 
   boolean existsByResumeId(Long resumeId);

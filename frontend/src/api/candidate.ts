@@ -2,6 +2,7 @@ import request from './request';
 import type { ConcreteInterviewMode, JobDifficulty } from '../types/job';
 import type {
   AiExperienceLevel,
+  ApplicationPolicy,
   CandidateAnswerResponse,
   CandidateApplication,
   CandidateInterviewState,
@@ -20,6 +21,10 @@ export interface CandidatePreTestProfilePayload {
 }
 
 export const candidateAuthApi = {
+  getApplicationPolicy(): Promise<ApplicationPolicy> {
+    return request.get('/api/public/candidate-auth/application-policy');
+  },
+
   sendCode(email: string): Promise<void> {
     return request.post('/api/public/candidate-auth/send-code', { email });
   },
