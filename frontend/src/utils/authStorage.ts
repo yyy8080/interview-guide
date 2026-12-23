@@ -22,30 +22,40 @@ export function isPublicApiUrl(url: string | undefined): boolean {
   }
 }
 
+/** 清理旧版长期保存的后台会话，不清除浏览器记住密码的偏好或候选人会话。 */
+function removeLegacyAuth(): void {
+  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(EXPIRES_KEY);
+  localStorage.removeItem(USER_KEY);
+}
+
+/** 后台会话仅在当前标签页使用，记住密码不会变成跨会话免登录。 */
 export function saveAuth(response: LoginResponse): void {
-  localStorage.setItem(TOKEN_KEY, response.token);
-  localStorage.setItem(EXPIRES_KEY, response.expiresAt);
-  localStorage.setItem(USER_KEY, JSON.stringify(response.user));
+  removeLegacyAuth();
+  sessionStorage.setItem(TOKEN_KEY, response.token);
+  sessionStorage.setItem(EXPIRES_KEY, response.expiresAt);
+  sessionStorage.setItem(USER_KEY, JSON.stringify(response.user));
   window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
 }
 
 export function updateStoredUser(user: AdminUser): void {
-  localStorage.setItem(USER_KEY, JSON.stringify(user));
+  sessionStorage.setItem(USER_KEY, JSON.stringify(user));
   window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
 }
 
 export function clearAuth(): void {
-  localStorage.removeItem(TOKEN_KEY);
-  localStorage.removeItem(EXPIRES_KEY);
-  localStorage.removeItem(USER_KEY);
+  removeLegacyAuth();
+  sessionStorage.removeItem(TOKEN_KEY);
+  sessionStorage.removeItem(EXPIRES_KEY);
+  sessionStorage.removeItem(USER_KEY);
   window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
 }
 
 /** 返回未过期的令牌；已过期时自动清理并返回 null */
 export function getValidToken(): string | null {
-  const token = localStorage.getItem(TOKEN_KEY);
+  const token = sessionStorage.getItem(TOKEN_KEY);
   if (!token) return null;
-  const expiresAt = localStorage.getItem(EXPIRES_KEY);
+  const expiresAt = sessionStorage.getItem(EXPIRES_KEY);
   if (expiresAt) {
     const expiresMs = Date.parse(expiresAt);
     if (!Number.isNaN(expiresMs) && expiresMs - EXPIRY_SKEW_MS <= Date.now()) {
@@ -57,7 +67,7 @@ export function getValidToken(): string | null {
 }
 
 export function getStoredUser(): AdminUser | null {
-  const raw = localStorage.getItem(USER_KEY);
+  const raw = sessionStorage.getItem(USER_KEY);
   if (!raw) return null;
   try {
     return JSON.parse(raw) as AdminUser;

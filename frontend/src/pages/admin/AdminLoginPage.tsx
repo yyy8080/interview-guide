@@ -1,9 +1,10 @@
 import { FormEvent, useState } from 'react';
-import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Loader2, LockKeyhole, Sparkles, User } from 'lucide-react';
 import { authApi } from '../../api/auth';
 import { getErrorMessage } from '../../api/request';
-import { isAuthenticated, saveAuth } from '../../utils/authStorage';
+import { saveAuth } from '../../utils/authStorage';
+import { remembersAdminPassword, savePasswordPreference } from '../../utils/adminPassword';
 import { ADMIN_HOME_PATH } from '../../constants/routes';
 
 /** 只允许站内相对路径作为登录后跳转目标，防止开放重定向 */
@@ -27,26 +28,27 @@ export default function AdminLoginPage() {
   const [searchParams] = useSearchParams();
   const redirect = resolveRedirect(searchParams.get('redirect'));
 
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
+  const [remember, setRemember] = useState(remembersAdminPassword);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  if (isAuthenticated()) {
-    return <Navigate to={redirect} replace />;
-  }
-
-  const handleSubmit = async (event: FormEvent) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!username.trim() || !password) {
+    if (submitting) return;
+    // 密码管理器填表时不一定触发 React 的 onChange，以点击登录时的实际值为准。
+    const fields = new FormData(event.currentTarget);
+    const username = String(fields.get('username') ?? '').trim();
+    const password = String(fields.get('password') ?? '');
+    if (!username || !password) {
       setError('请输入用户名和密码');
       return;
     }
     setSubmitting(true);
     setError(null);
     try {
-      const response = await authApi.login({ username: username.trim(), password });
+      const response = await authApi.login({ username, password });
       saveAuth(response);
+      void savePasswordPreference(remember, username, password);
       navigate(redirect, { replace: true });
     } catch (err) {
       setError(getErrorMessage(err));
@@ -68,17 +70,19 @@ export default function AdminLoginPage() {
           </div>
         </div>
 
-        <form className="space-y-5" onSubmit={handleSubmit}>
+        <form name="admin-login" method="post" autoComplete="on" className="space-y-5" onSubmit={handleSubmit}>
           <label className="block">
             <span className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300">用户名</span>
             <div className="relative">
               <User className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
+                id="admin-username"
+                name="username"
                 className="dark-input w-full rounded-xl py-2.5 pl-10 pr-3 outline-none"
                 autoComplete="username"
+                autoCapitalize="none"
+                spellCheck={false}
                 autoFocus
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
                 placeholder="请输入用户名"
               />
             </div>
@@ -89,18 +93,37 @@ export default function AdminLoginPage() {
             <div className="relative">
               <LockKeyhole className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
+                id="admin-password"
+                name="password"
                 className="dark-input w-full rounded-xl py-2.5 pl-10 pr-3 outline-none"
                 type="password"
                 autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
                 placeholder="请输入密码"
               />
             </div>
           </label>
 
+          <div>
+            <label className="flex w-fit cursor-pointer items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
+              <input
+                type="checkbox"
+                className="h-4 w-4 accent-primary-500"
+                checked={remember}
+                disabled={submitting}
+                onChange={e => setRemember(e.target.checked)}
+                aria-describedby={remember ? 'admin-remember-hint' : undefined}
+              />
+              记住密码
+            </label>
+            {remember && (
+              <p id="admin-remember-hint" className="mt-1.5 pl-6 text-xs text-slate-500 dark:text-slate-400">
+                在浏览器提示时选择“保存”，下次自动填入后仍需点击登录。
+              </p>
+            )}
+          </div>
+
           {error && (
-            <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">{error}</p>
+            <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">{error}</p>
           )}
 
           <button

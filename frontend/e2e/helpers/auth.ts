@@ -8,9 +8,9 @@ export async function seedAdminAuth(
 ): Promise<void> {
   await page.addInitScript(
     ({ token, adminRole }) => {
-      localStorage.setItem('ig_admin_token', token);
-      localStorage.setItem('ig_admin_token_expires_at', '2099-12-31T23:59:59.000Z');
-      localStorage.setItem(
+      sessionStorage.setItem('ig_admin_token', token);
+      sessionStorage.setItem('ig_admin_token_expires_at', '2099-12-31T23:59:59.000Z');
+      sessionStorage.setItem(
         'ig_admin_user',
         JSON.stringify({
           id: 1,
