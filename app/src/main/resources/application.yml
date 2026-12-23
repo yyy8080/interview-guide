@@ -268,6 +268,8 @@ app:
     company-name: ${APP_RECRUITMENT_COMPANY_NAME:招聘团队}
     # 初始投递策略：true 仅限受邀，后台「面试邀请管理」保存后以数据库为准
     invite-only: ${APP_RECRUITMENT_INVITE_ONLY:true}
+    # 线下面试的每周时段、实际邀约时间与邮件日历使用同一公司时区
+    offline-interview-zone: ${APP_RECRUITMENT_OFFLINE_INTERVIEW_ZONE:Asia/Shanghai}
     # 在线面试邀请有效期（天）
     invite-expire-days: ${APP_RECRUITMENT_INVITE_EXPIRE_DAYS:7}
     # 岗位未配置时的初筛通过线（默认 60 分） / 初筛未通过允许修改重传次数 / 语音面试默认时长（分钟）

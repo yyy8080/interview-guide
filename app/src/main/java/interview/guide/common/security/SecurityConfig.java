@@ -100,6 +100,8 @@ public class SecurityConfig {
           }
           auth.requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info").permitAll();
           auth.requestMatchers(ADMIN_ONLY_PATHS).hasRole("ADMIN");
+          // HR 可读取邀约预填信息，只有管理员可修改全公司默认值。
+          auth.requestMatchers(HttpMethod.PUT, "/api/admin/settings/offline-interview").hasRole("ADMIN");
           // 面试官：仅可查看候选人、岗位、面试详情与日程，修改个人密码
           auth.requestMatchers(HttpMethod.GET, INTERVIEWER_READ_PATHS).hasAnyRole("ADMIN", "HR", "INTERVIEWER");
           auth.requestMatchers("/api/admin/auth/me", "/api/admin/auth/password")

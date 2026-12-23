@@ -195,10 +195,10 @@ export default function Layout() {
         },
         {
           id: 'settings',
-          path: '/settings',
-          label: '模型与语音',
+          path: ROUTES.settings,
+          label: '系统设置',
           icon: Settings,
-          description: '管理模型和语音服务',
+          description: '线下面试、模型与语音',
           roles: ['ADMIN'],
         },
         {

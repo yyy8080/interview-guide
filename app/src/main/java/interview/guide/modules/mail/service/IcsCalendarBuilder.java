@@ -22,7 +22,7 @@ public final class IcsCalendarBuilder {
   /**
    * @param uid         稳定唯一标识（同一投递改期时保持不变，日历客户端会更新原事件）
    * @param sequence    修订序号，改期时递增
-   * @param start       开始时间（服务器本地时区）
+   * @param start       开始时间（以 zone 指定的时区为准）
    * @param durationMin 时长（分钟）
    */
   public static String build(String uid, int sequence, LocalDateTime start, int durationMin, String summary,

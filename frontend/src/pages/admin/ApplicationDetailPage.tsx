@@ -12,6 +12,7 @@ import {
   Mail,
   MessageSquare,
   Phone,
+  Settings,
   ShieldAlert,
   Sparkles,
   UserCheck,
@@ -19,13 +20,16 @@ import {
 } from 'lucide-react';
 import { applicationApi } from '../../api/application';
 import { historyApi, type InterviewDetail } from '../../api/history';
+import { offlineInterviewSettingsApi } from '../../api/offlineInterviewSettings';
 import { getErrorMessage } from '../../api/request';
 import { voiceInterviewApi, type InterviewMessage } from '../../api/voiceInterview';
 import InterviewDetailPanel from '../../components/InterviewDetailPanel';
 import { ROUTES } from '../../constants/routes';
 import { getStoredUser } from '../../utils/authStorage';
 import { formatDateTime } from '../../utils/date';
+import { formatOfflineTime, formatOfflineTimeZone, upcomingOfflineTimes } from '../../utils/offlineInterviewSettings';
 import { INTERVIEW_MODE_LABELS, JOB_DIFFICULTY_LABELS } from '../../types/job';
+import type { OfflineInterviewSettings } from '../../types/offlineInterviewSettings';
 import {
   AI_EXPERIENCE_LABELS,
   APPLICATION_STATUS_BADGES,
@@ -39,6 +43,7 @@ import {
   WRITTEN_TEST_STATUS_LABELS,
   type ApplicationDetail,
   type ApplicationStatus,
+  type OfflineInterviewRequest,
   type ProctorEventItem,
   type ProctorEventType,
 } from '../../types/recruitment';
@@ -86,6 +91,11 @@ function toApiDateTime(value: string): string {
 
 export default function ApplicationDetailPage() {
   const { applicationId } = useParams<{ applicationId: string }>();
+  // 切换投递时重建工作台，避免上一个候选人的草稿或异步响应串入当前邀约。
+  return <ApplicationDetailContent key={applicationId} applicationId={applicationId} />;
+}
+
+function ApplicationDetailContent({ applicationId }: { applicationId: string | undefined }) {
   const currentUser = getStoredUser();
   const canWrite = currentUser?.role === 'ADMIN' || currentUser?.role === 'HR';
 
@@ -100,13 +110,9 @@ export default function ApplicationDetailPage() {
   const [reviewing, setReviewing] = useState(false);
   const [downloading, setDownloading] = useState(false);
 
-  // 线下面试表单
-  const [offlineTime, setOfflineTime] = useState('');
-  const [offlineDuration, setOfflineDuration] = useState('60');
-  const [offlineLocation, setOfflineLocation] = useState('');
-  const [offlineInterviewer, setOfflineInterviewer] = useState('');
-  const [offlineRound, setOfflineRound] = useState('1');
-  const [offlineNotes, setOfflineNotes] = useState('');
+  // 只记录手动改动的字段，避免迟到的公司设置覆盖已输入的内容。
+  const [offlineEdits, setOfflineEdits] = useState<Partial<Record<keyof OfflineInterviewRequest, string>>>({});
+  const [offlineSettings, setOfflineSettings] = useState<OfflineInterviewSettings | null>();
   const [scheduling, setScheduling] = useState(false);
 
   // 在线面试详情（懒加载）
@@ -118,17 +124,6 @@ export default function ApplicationDetailPage() {
   const showNotice = (msg: string) => {
     setNotice(msg);
     window.setTimeout(() => setNotice(null), 3000);
-  };
-
-  const syncOfflineForm = (data: ApplicationDetail) => {
-    if (data.offlineInterview) {
-      setOfflineTime(toInputDateTime(data.offlineInterview.interviewTime));
-      setOfflineDuration(String(data.offlineInterview.durationMinutes ?? 60));
-      setOfflineLocation(data.offlineInterview.location ?? '');
-      setOfflineInterviewer(data.offlineInterview.interviewer ?? '');
-      setOfflineRound(String(data.offlineInterview.roundNumber ?? 1));
-      setOfflineNotes(data.offlineInterview.notes ?? '');
-    }
   };
 
   const loadDetail = useCallback(async () => {
@@ -144,7 +139,6 @@ export default function ApplicationDetailPage() {
       const data = await applicationApi.detail(id);
       setDetail(data);
       setHrComment(data.hrComment ?? '');
-      syncOfflineForm(data);
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
@@ -155,6 +149,43 @@ export default function ApplicationDetailPage() {
   useEffect(() => {
     loadDetail();
   }, [loadDetail]);
+
+  const firstInvitation = canWrite && detail?.status === 'HR_APPROVED' && !detail.offlineInterview;
+  useEffect(() => {
+    if (!firstInvitation) return;
+    let cancelled = false;
+    offlineInterviewSettingsApi.get()
+      .then(settings => {
+        if (!cancelled) setOfflineSettings(settings);
+      })
+      .catch(() => {
+        if (!cancelled) setOfflineSettings(null);
+      });
+    return () => { cancelled = true; };
+  }, [firstInvitation]);
+
+  const template = firstInvitation && offlineSettings?.enabled ? offlineSettings : null;
+  const upcomingTimes = useMemo(
+    () => template ? upcomingOfflineTimes(template.slots, new Date(), template.timeZone) : [],
+    [template],
+  );
+  const defaults = detail?.offlineInterview ?? template;
+  const offlineForm = {
+    interviewTime: toInputDateTime(detail?.offlineInterview?.interviewTime ?? upcomingTimes[0]),
+    durationMinutes: String(defaults?.durationMinutes ?? 60),
+    location: defaults?.location ?? '',
+    interviewer: defaults?.interviewer ?? '',
+    roundNumber: String(defaults?.roundNumber ?? 1),
+    notes: defaults?.notes ?? '',
+    ...offlineEdits,
+  };
+  const offlineField = (name: keyof OfflineInterviewRequest) => ({
+    value: offlineForm[name],
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
+      const value = e.target.value;
+      setOfflineEdits(previous => ({ ...previous, [name]: value }));
+    },
+  });
 
   // 切换到在线面试标签时加载题目作答 / 语音评估详情
   useEffect(() => {
@@ -255,7 +286,8 @@ export default function ApplicationDetailPage() {
   const handleScheduleOffline = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!detail) return;
-    if (!offlineTime || !offlineLocation.trim()) {
+    const { interviewTime, durationMinutes, location, interviewer, roundNumber, notes } = offlineForm;
+    if (!interviewTime || !location.trim()) {
       setError('请填写线下面试时间与地点');
       return;
     }
@@ -263,15 +295,15 @@ export default function ApplicationDetailPage() {
     setError(null);
     try {
       const updated = await applicationApi.scheduleOffline(detail.id, {
-        interviewTime: toApiDateTime(offlineTime),
-        durationMinutes: Number(offlineDuration) || 60,
-        location: offlineLocation.trim(),
-        interviewer: offlineInterviewer.trim() || null,
-        roundNumber: Number(offlineRound) || 1,
-        notes: offlineNotes.trim() || null,
+        interviewTime: toApiDateTime(interviewTime),
+        durationMinutes: Number(durationMinutes) || 60,
+        location: location.trim(),
+        interviewer: interviewer.trim() || null,
+        roundNumber: Number(roundNumber) || 1,
+        notes: notes.trim() || null,
       });
       setDetail(updated);
-      syncOfflineForm(updated);
+      setOfflineEdits({});
       showNotice('线下面试邀约已保存，邀请邮件与日历附件已加入发送队列');
     } catch (err) {
       setError(getErrorMessage(err));
@@ -501,6 +533,15 @@ export default function ApplicationDetailPage() {
               <Calendar className="h-5 w-5 text-primary-500" />
               {detail.offlineInterview ? '线下面试安排（修改后将重新发送日历邀请）' : '安排线下面试并发送邀约邮件'}
             </div>
+            {firstInvitation && currentUser?.role === 'ADMIN' && (
+              <Link
+                to={ROUTES.offlineInterviewSettings}
+                className="flex items-center gap-1 text-sm text-primary-600 hover:underline dark:text-primary-400"
+              >
+                <Settings className="h-4 w-4" />
+                线下面试设置
+              </Link>
+            )}
             {detail.offlineInterview?.confirmStatus && (
               <span className="text-xs text-slate-500 dark:text-slate-400">
                 候选人确认状态：
@@ -513,67 +554,95 @@ export default function ApplicationDetailPage() {
             )}
           </div>
 
+          {firstInvitation && offlineSettings === undefined && (
+            <p role="status" className="text-sm text-slate-500 dark:text-slate-400">正在加载公司设置…</p>
+          )}
+          {firstInvitation && offlineSettings === null && (
+            <p role="status" className="text-sm text-amber-700 dark:text-amber-300">未能加载公司设置，请手动填写。</p>
+          )}
+          {template && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-primary-50 p-3 text-sm text-primary-800 dark:bg-primary-900/20 dark:text-primary-200">
+              <div className="flex flex-wrap items-center gap-2">
+                <label htmlFor="offline-slot">选择固定时段</label>
+                <select
+                  id="offline-slot"
+                  onChange={offlineField('interviewTime').onChange}
+                  value={upcomingTimes.includes(offlineForm.interviewTime) ? offlineForm.interviewTime : ''}
+                  className="rounded-lg border border-primary-200 bg-white px-2 py-1.5 dark:border-primary-800 dark:bg-slate-800"
+                >
+                  <option value="" disabled>自定义时间</option>
+                  {upcomingTimes.map(time => (
+                    <option key={time} value={time}>{formatOfflineTime(time)}</option>
+                  ))}
+                </select>
+                <span className="text-xs">{formatOfflineTimeZone(template.timeZone)}</span>
+              </div>
+              <p className="text-xs">已按公司设置预填，修改仅对本次邀约生效。</p>
+            </div>
+          )}
+
           <form onSubmit={handleScheduleOffline} className="grid gap-4 md:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">面试时间 *</label>
+              <label htmlFor="offline-time" className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">面试时间 *</label>
               <input
+                id="offline-time"
                 type="datetime-local"
                 required
-                value={offlineTime}
-                onChange={e => setOfflineTime(e.target.value)}
+                {...offlineField('interviewTime')}
                 className={inputClass}
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">预计时长（分钟） *</label>
+              <label htmlFor="offline-duration" className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">预计时长（分钟） *</label>
               <input
+                id="offline-duration"
                 type="number"
                 min={10}
                 max={480}
                 required
-                value={offlineDuration}
-                onChange={e => setOfflineDuration(e.target.value)}
+                {...offlineField('durationMinutes')}
                 className={inputClass}
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">轮次</label>
+              <label htmlFor="offline-round" className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">轮次</label>
               <input
+                id="offline-round"
                 type="number"
                 min={1}
                 max={20}
-                value={offlineRound}
-                onChange={e => setOfflineRound(e.target.value)}
+                {...offlineField('roundNumber')}
                 className={inputClass}
               />
             </div>
             <div className="md:col-span-2">
-              <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">线下面试地点 *</label>
+              <label htmlFor="offline-location" className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">线下面试地点 *</label>
               <input
+                id="offline-location"
                 required
                 maxLength={512}
-                value={offlineLocation}
-                onChange={e => setOfflineLocation(e.target.value)}
+                {...offlineField('location')}
                 placeholder="如：北京市朝阳区 XX 大厦 12 层前台"
                 className={inputClass}
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">面试官</label>
+              <label htmlFor="offline-interviewer" className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">面试官</label>
               <input
+                id="offline-interviewer"
                 maxLength={255}
-                value={offlineInterviewer}
-                onChange={e => setOfflineInterviewer(e.target.value)}
+                {...offlineField('interviewer')}
                 placeholder="如：张工"
                 className={inputClass}
               />
             </div>
             <div className="md:col-span-3">
-              <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">携带材料 / 备注说明</label>
-              <input
+              <label htmlFor="offline-notes" className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">携带材料 / 备注说明</label>
+              <textarea
+                id="offline-notes"
+                rows={2}
                 maxLength={2000}
-                value={offlineNotes}
-                onChange={e => setOfflineNotes(e.target.value)}
+                {...offlineField('notes')}
                 placeholder="如：请携带身份证与纸质简历提前 10 分钟到达"
                 className={inputClass}
               />

@@ -1,12 +1,15 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import type { ReactNode } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  Settings, Plus, Trash2, Plug, CheckCircle, XCircle,
+  Calendar, Settings, Plus, Trash2, Plug, CheckCircle, XCircle,
   Loader2, Eye, EyeOff, RefreshCw, Server, Edit2, Mic, Volume2, ChevronDown, Database,
 } from 'lucide-react';
 import { llmProviderApi } from '../api/llmProvider';
 import ConfirmDialog from '../components/ConfirmDialog';
+import OfflineInterviewSettingsPanel from '../components/OfflineInterviewSettingsPanel';
+import { ROUTES } from '../constants/routes';
 import type {
   ProviderItem, CreateProviderRequest, UpdateProviderRequest,
   ProviderTestResult, AsrConfig, TtsConfig, AsrConfigRequest, TtsConfigRequest,
@@ -138,6 +141,44 @@ function ConfigRow({ label, value, title, monospace = false, emphasis = false }:
 }
 
 export default function SettingsPage() {
+  const { pathname, hash } = useLocation();
+  const showModels = pathname + hash === ROUTES.modelSettings;
+  const sections = [
+    { to: ROUTES.offlineInterviewSettings, label: '线下面试', icon: Calendar, active: !showModels },
+    { to: ROUTES.modelSettings, label: '模型与语音', icon: Server, active: showModels },
+  ];
+
+  return (
+    <div className="mx-auto max-w-4xl">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="rounded-xl bg-gradient-to-r from-primary-500 to-primary-600 p-3 shadow-lg shadow-primary-500/25">
+            <Settings className="h-6 w-6 text-white" />
+          </div>
+          <h1 className="text-2xl font-bold text-slate-800 dark:text-white">系统设置</h1>
+        </div>
+        <nav aria-label="设置分类" className="flex gap-1 rounded-xl bg-slate-200/70 p-1 dark:bg-slate-900">
+          {sections.map(({ to, label, icon: Icon, active }) => (
+            <Link
+              key={to}
+              to={to}
+              aria-current={active ? 'page' : undefined}
+              className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors ${active
+                ? 'bg-white text-primary-600 shadow-sm dark:bg-slate-700 dark:text-primary-300'
+                : 'dark-text-muted hover:text-primary-600 dark:hover:text-primary-300'}`}
+            >
+              <Icon className="h-4 w-4" />
+              {label}
+            </Link>
+          ))}
+        </nav>
+      </div>
+      {showModels ? <ModelSettings /> : <OfflineInterviewSettingsPanel />}
+    </div>
+  );
+}
+
+function ModelSettings() {
   const [providers, setProviders] = useState<ProviderItem[]>([]);
   const [defaultProviderId, setDefaultProviderId] = useState('');
   const [defaultEmbeddingProviderId, setDefaultEmbeddingProviderId] = useState('');
@@ -541,20 +582,7 @@ export default function SettingsPage() {
 
   // --- Render ---
   return (
-    <div className="max-w-4xl mx-auto">
-      {/* Page header */}
-      <div className="mb-8">
-        <div className="flex items-center gap-4 mb-2">
-          <div className="p-3 rounded-xl bg-gradient-to-r from-primary-500 to-primary-600 shadow-lg shadow-primary-500/25">
-            <Settings className="w-6 h-6 text-white" />
-          </div>
-          <div>
-            <h1 className="text-2xl font-bold text-slate-800 dark:text-white">系统设置</h1>
-            <p className="text-slate-500 dark:text-slate-400 mt-0.5 text-sm">管理聊天模型、向量模型和模块配置</p>
-          </div>
-        </div>
-      </div>
-
+    <>
       {/* Loading state */}
       {loading ? (
         <div className="flex items-center justify-center py-20">
@@ -1495,6 +1523,6 @@ export default function SettingsPage() {
           </motion.div>
         )}
       </AnimatePresence>
-    </div>
+    </>
   );
 }

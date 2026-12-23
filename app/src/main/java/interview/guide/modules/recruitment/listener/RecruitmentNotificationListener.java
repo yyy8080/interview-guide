@@ -20,7 +20,6 @@ import interview.guide.modules.recruitment.repository.ApplicationRepository;
 import interview.guide.modules.recruitment.repository.CandidateRepository;
 import interview.guide.modules.recruitment.service.ApplicationStatusChangedEvent;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.Map;
@@ -165,7 +164,7 @@ public class RecruitmentNotificationListener {
     }
     return IcsCalendarBuilder.build("application-" + app.getId() + "@interview-guide", sequence,
         schedule.getInterviewTime(), durationOf(schedule), title, schedule.getLocationAddress(),
-        description.toString(), config.fromAddress(), config.fromName(), ZoneId.systemDefault());
+        description.toString(), config.fromAddress(), config.fromName(), properties.getOfflineInterviewZone());
   }
 
   static String modeLabel(InterviewMode mode) {

@@ -437,6 +437,10 @@ test.describe('企业招聘全流程（候选人门户 + HR 后台审核与邮�
       currentStatus = 'HR_APPROVED';
       return ok(route, buildDetail());
     });
+    await page.route('**/api/admin/settings/offline-interview', route => ok(route, {
+      enabled: false, slots: [], durationMinutes: 60, roundNumber: 1, location: '', interviewer: null, notes: null,
+      timeZone: 'Asia/Shanghai',
+    }));
     await page.route('**/api/admin/applications/101/offline-interview', async route => {
       const payload = route.request().postDataJSON() as {
         interviewTime: string;
@@ -555,7 +559,9 @@ test.describe('企业招聘全流程（候选人门户 + HR 后台审核与邮�
     await page.getByRole('button', { name: '审核通过（进入线下邀约）' }).click();
     await expect(page.getByText('已审核通过，请继续安排线下面试')).toBeVisible();
 
-    // 3. 填写线下面试时间与地点并发送日历邀约邮件
+    // 3. 未配置预填时仍可手动填写线下面试时间与地点并发送日历邀约邮件
+    await expect(page.getByLabel('选择固定时段')).toHaveCount(0);
+    await expect(page.locator('input[type="datetime-local"]')).toHaveValue('');
     await page.locator('input[type="datetime-local"]').fill('2026-12-01T14:30');
     await page.getByPlaceholder(/北京市朝阳区/).fill('上海市浦东新区张江科技大厦 12F');
     await page.getByPlaceholder('如：张工').fill('陈总监');

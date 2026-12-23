@@ -1,6 +1,7 @@
 package interview.guide.common.config;
 
 import java.time.Duration;
+import java.time.ZoneId;
 import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
@@ -21,6 +22,9 @@ public class RecruitmentProperties {
 
   /** 后台尚未保存投递策略时，是否仅允许受邀邮箱新投递 */
   private boolean inviteOnly = true;
+
+  /** 线下面试表单、时间校验和邮件日历统一按公司所在地时区解释。 */
+  private ZoneId offlineInterviewZone = ZoneId.of("Asia/Shanghai");
 
   /** 在线面试邀请有效期（天），超时未开始面试转为已过期 */
   private int inviteExpireDays = 7;

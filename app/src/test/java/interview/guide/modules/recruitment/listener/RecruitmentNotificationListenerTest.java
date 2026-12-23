@@ -8,18 +8,22 @@ import static org.mockito.Mockito.when;
 
 import interview.guide.common.config.RecruitmentProperties;
 import interview.guide.common.transaction.TransactionalExecutor;
+import interview.guide.modules.interviewschedule.model.InterviewScheduleEntity;
 import interview.guide.modules.interviewschedule.repository.InterviewScheduleRepository;
 import interview.guide.modules.job.model.JobPositionEntity;
 import interview.guide.modules.job.repository.JobPositionRepository;
 import interview.guide.modules.mail.model.EmailTemplateCode;
+import interview.guide.modules.mail.model.MailSecurity;
 import interview.guide.modules.mail.service.MailOutboxService;
 import interview.guide.modules.mail.service.MailSettingsService;
+import interview.guide.modules.mail.service.MailSettingsService.ResolvedMailConfig;
 import interview.guide.modules.recruitment.model.ApplicationEntity;
 import interview.guide.modules.recruitment.model.ApplicationStatus;
 import interview.guide.modules.recruitment.model.CandidateEntity;
 import interview.guide.modules.recruitment.repository.ApplicationRepository;
 import interview.guide.modules.recruitment.repository.CandidateRepository;
 import interview.guide.modules.recruitment.service.ApplicationStatusChangedEvent;
+import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -70,6 +74,36 @@ class RecruitmentNotificationListenerTest {
         transactionalExecutor,
         new ObjectMapper(),
         new RecruitmentProperties());
+  }
+
+  @Test
+  @DisplayName("线下面试邮件显示公司本地时间，日历附件换算为同一时刻的 UTC 时间")
+  void offlineCalendarUsesCompanyZone() {
+    ApplicationEntity app = new ApplicationEntity();
+    app.setId(5L);
+    app.setCandidateId(8L);
+    app.setJobId(10L);
+    CandidateEntity candidate = new CandidateEntity();
+    candidate.setEmail("candidate@example.com");
+    InterviewScheduleEntity schedule = new InterviewScheduleEntity();
+    schedule.setInterviewTime(LocalDateTime.of(2027, 1, 4, 14, 30));
+    schedule.setDurationMinutes(45);
+    when(applicationRepository.findById(5L)).thenReturn(Optional.of(app));
+    when(candidateRepository.findById(8L)).thenReturn(Optional.of(candidate));
+    when(scheduleRepository.findByApplicationId(5L)).thenReturn(Optional.of(schedule));
+    when(mailSettingsService.resolve()).thenReturn(new ResolvedMailConfig(
+        true, "smtp.example.com", 465, "hr", null, MailSecurity.SSL,
+        "hr@example.com", "HR", "招聘团队", "http://localhost:5173", null));
+
+    listener.notify(new ApplicationStatusChangedEvent(5L, ApplicationStatus.HR_APPROVED,
+        ApplicationStatus.OFFLINE_SCHEDULED));
+
+    ArgumentCaptor<Map<String, String>> vars = ArgumentCaptor.captor();
+    ArgumentCaptor<String> calendar = ArgumentCaptor.forClass(String.class);
+    verify(mailOutboxService).enqueue(eq(5L), eq(candidate.getEmail()), eq(EmailTemplateCode.OFFLINE_INVITE),
+        vars.capture(), calendar.capture());
+    assertThat(vars.getValue()).containsEntry("interviewTime", "2027-01-04 14:30");
+    assertThat(calendar.getValue()).contains("DTSTART:20270104T063000Z", "DTEND:20270104T071500Z");
   }
 
   @Test

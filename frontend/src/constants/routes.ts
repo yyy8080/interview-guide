@@ -17,6 +17,9 @@ export const ROUTES = {
   adminInvitations: '/admin/invitations',
   adminMail: '/admin/mail',
   adminAccount: '/admin/account',
+  settings: '/settings',
+  offlineInterviewSettings: '/settings#offline-interview',
+  modelSettings: '/settings#models',
 
   // ========== 候选人门户 ==========
   careers: '/careers',

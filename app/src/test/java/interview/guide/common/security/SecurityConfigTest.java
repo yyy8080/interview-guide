@@ -8,9 +8,13 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import interview.guide.common.config.RecruitmentProperties;
 import interview.guide.modules.auth.model.AdminRole;
 import interview.guide.modules.auth.model.AdminUserEntity;
 import interview.guide.modules.auth.repository.AdminUserRepository;
+import interview.guide.modules.recruitment.controller.OfflineInterviewSettingsController;
+import interview.guide.modules.recruitment.repository.OfflineInterviewSettingsRepository;
+import interview.guide.modules.recruitment.service.OfflineInterviewSettingsService;
 import jakarta.servlet.Filter;
 import java.time.Duration;
 import java.util.Optional;
@@ -24,6 +28,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 import org.springframework.test.context.web.WebAppConfiguration;
@@ -109,6 +114,32 @@ class SecurityConfigTest {
   }
 
   @Test
+  @DisplayName("线下面试设置仅管理员可写，HR 可读，匿名和面试官不可访问")
+  void offlineInterviewSettingsPermissions() throws Exception {
+    String path = "/api/admin/settings/offline-interview";
+    String hr = "Bearer " + issueForRole(2L, "hr", AdminRole.HR);
+    String interviewer = "Bearer " + issueForRole(3L, "interviewer", AdminRole.INTERVIEWER);
+    String admin = "Bearer " + issueForRole(1L, "admin", AdminRole.ADMIN);
+    mockMvc.perform(get(path)).andExpect(status().isUnauthorized());
+    mockMvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, interviewer))
+        .andExpect(status().isForbidden());
+    mockMvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, interviewer))
+        .andExpect(status().isForbidden());
+    mockMvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, hr))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.data.enabled").value(false));
+    mockMvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, hr))
+        .andExpect(status().isForbidden());
+    mockMvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, admin)
+            .contentType(MediaType.APPLICATION_JSON).content("""
+                {"enabled":true,"slots":[{"dayOfWeek":2,"time":"09:30"}],
+                 "durationMinutes":60,"roundNumber":1,"location":"前台"}
+                """))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.data.enabled").value(true))
+        .andExpect(jsonPath("$.data.slots[0].time").value("09:30"))
+        .andExpect(jsonPath("$.data.timeZone").value("Asia/Shanghai"));
+  }
+
+  @Test
   @DisplayName("未登录或使用候选人令牌访问后台接口返回 401")
   void rejectsUnauthenticatedAndCandidateTokensOnAdminEndpoints() throws Exception {
     mockMvc.perform(get("/api/admin/applications"))
@@ -183,8 +214,14 @@ class SecurityConfigTest {
 
   @Configuration
   @EnableWebMvc
-  @Import({SecurityConfig.class, ProbeController.class})
+  @Import({SecurityConfig.class, ProbeController.class, OfflineInterviewSettingsController.class,
+      OfflineInterviewSettingsService.class, RecruitmentProperties.class})
   static class TestSecurityContext {
+
+    @Bean
+    OfflineInterviewSettingsRepository offlineInterviewSettingsRepository() {
+      return mock(OfflineInterviewSettingsRepository.class);
+    }
 
     @Bean
     SecurityProperties securityProperties() {

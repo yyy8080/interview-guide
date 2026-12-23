@@ -288,7 +288,7 @@ function App() {
             <Route path="interview-schedule" element={<InterviewSchedulePage />} />
 
             {/* 设置 */}
-            <Route path="settings" element={<RequireAuth roles={['ADMIN']}><SettingsPage /></RequireAuth>} />
+            <Route path={ROUTES.settings.slice(1)} element={<RequireAuth roles={['ADMIN']}><SettingsPage /></RequireAuth>} />
 
             {/* 问答助手（知识库聊天） */}
             <Route path="knowledgebase/chat" element={<KnowledgeBaseQueryPageWrapper />} />

@@ -1,5 +1,6 @@
 package interview.guide.modules.recruitment.service;
 
+import interview.guide.common.config.RecruitmentProperties;
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.common.result.PageResult;
@@ -48,7 +49,10 @@ import interview.guide.modules.recruitment.repository.ProctorEventRepository;
 import interview.guide.modules.recruitment.repository.WrittenTestRepository;
 import interview.guide.modules.resume.model.ResumeEntity;
 import interview.guide.modules.resume.repository.ResumeRepository;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -98,6 +102,7 @@ public class AdminApplicationService {
   private final FileStorageService fileStorageService;
   private final TransactionalExecutor transactionalExecutor;
   private final ObjectMapper objectMapper;
+  private final RecruitmentProperties recruitmentProperties;
 
   /** 简历原文件 */
   public record ResumeFile(String filename, String contentType, byte[] content) {
@@ -317,6 +322,15 @@ public class AdminApplicationService {
    */
   @Transactional(rollbackFor = Exception.class)
   public ApplicationDetailDTO scheduleOffline(Long id, Long operatorId, OfflineInterviewRequest request) {
+    // 表单没有 UTC 偏移量。夏令时跳过或重复的时刻无法唯一确定日历邀请时间。
+    ZoneId zone = recruitmentProperties.getOfflineInterviewZone();
+    List<ZoneOffset> offsets = zone.getRules().getValidOffsets(request.interviewTime());
+    if (offsets.size() != 1) {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, "面试时间处于夏令时切换区间，请选择其他时间");
+    }
+    if (!request.interviewTime().toInstant(offsets.getFirst()).isAfter(Instant.now())) {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, "面试时间必须晚于当前时间");
+    }
     ApplicationEntity app = applicationRepository.findByIdForUpdate(id)
         .orElseThrow(() -> new BusinessException(ErrorCode.APPLICATION_NOT_FOUND));
     if (app.getStatus() != ApplicationStatus.HR_APPROVED && app.getStatus() != ApplicationStatus.OFFLINE_SCHEDULED

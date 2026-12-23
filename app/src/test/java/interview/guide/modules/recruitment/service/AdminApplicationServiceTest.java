@@ -8,6 +8,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import interview.guide.common.config.RecruitmentProperties;
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.common.transaction.TransactionalExecutor;
@@ -36,6 +37,7 @@ import interview.guide.modules.recruitment.repository.CandidateRepository;
 import interview.guide.modules.recruitment.repository.ProctorEventRepository;
 import interview.guide.modules.resume.repository.ResumeRepository;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -98,6 +100,7 @@ class AdminApplicationServiceTest {
   @Mock
   private TransactionalExecutor transactionalExecutor;
 
+  private final RecruitmentProperties properties = new RecruitmentProperties();
   private AdminApplicationService service;
 
   @BeforeEach
@@ -109,7 +112,29 @@ class AdminApplicationServiceTest {
         new ProctorRiskService(proctorEventRepository, answerTelemetryRepository, new ProctorRiskCalculator()),
         statusLogRepository, scheduleRepository, adminUserRepository,
         stateMachine, mailOutboxService, mailSettingsService, fileStorageService,
-        transactionalExecutor, mapper);
+        transactionalExecutor, mapper, properties);
+  }
+
+  @Test
+  @DisplayName("手动修改或过期页面提交的线下面试时间按公司时区校验")
+  void rejectsPastInterviewInCompanyZone() {
+    LocalDateTime past = LocalDateTime.now(properties.getOfflineInterviewZone()).minusMinutes(1);
+    OfflineInterviewRequest request = new OfflineInterviewRequest(past, 60, "前台", null, null, 1);
+    assertThatThrownBy(() -> service.scheduleOffline(20L, 9L, request))
+        .isInstanceOf(BusinessException.class)
+        .hasMessage("面试时间必须晚于当前时间");
+  }
+
+  @Test
+  @DisplayName("拒绝公司时区内因夏令时跳过或重复而无法唯一确定的面试时间")
+  void rejectsAmbiguousOrMissingTimes() {
+    properties.setOfflineInterviewZone(ZoneId.of("America/New_York"));
+    for (var time : List.of(LocalDateTime.of(2027, 3, 14, 2, 30),
+        LocalDateTime.of(2027, 11, 7, 1, 30))) {
+      var request = new OfflineInterviewRequest(time, 60, "前台", null, null, 1);
+      assertThatThrownBy(() -> service.scheduleOffline(20L, 9L, request))
+          .isInstanceOf(BusinessException.class).hasMessageContaining("夏令时");
+    }
   }
 
   @Test
